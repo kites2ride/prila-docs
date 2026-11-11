@@ -1,0 +1,37 @@
+---
+description: Prila development constraints — inspect E2E, ask first, minimal safe changes
+alwaysApply: true
+---
+# PRILA DEVELOPMENT RULES (hard constraints)
+
+## Before any code
+1. **Inspect first** — Read the existing code in `prila-customer-app`, `prila-pilot-app`, `prila-admin` and `prila-backend` (architecture, deps, widgets, Riverpod providers, Dio/API models, Fastify routes, Zod/Mongoose models, socket events) and `docs/` before proposing anything.
+2. **End-to-end plan** — Trace the full flow across customer app ↔ pilot app ↔ backend ↔ admin. Decide what must change on which side. Ask whether the change is needed at all, what already exists, and what is ambiguous. Prefer questions over shipping and reverting.
+3. **Confirm before editing** — Summarise planned changes, files, behaviour, risks and tests. Wait for explicit owner approval before writing, modifying, deleting or running code changes.
+4. **No guessing** — If code, config, API docs, logs, env or files are missing, stop and ask. Do not invent paths, contracts or behaviour.
+
+## While changing
+5. **Root cause only** — Fix the real cause; no speculative or cosmetic workarounds.
+6. **Reuse** — Extend existing widgets, providers, services, routes, schemas and patterns. No duplicates or parallel implementations.
+7. **No redesign** — Do not alter UI/UX, architecture or feature behaviour unless asked. Propose first if it seems necessary.
+8. **Scope lock** — Touch only the files and repos required for the task. No unrelated refactors, renames, formatting or cleanup.
+9. **Smallest safe diff** — Preserve unrelated behaviour. Prefer the lowest production risk and strongest backward compatibility.
+10. **Stability** — Treat API contracts, socket events, layouts, `go_router` flows, secure storage keys, config keys and Mongo schemas as immutable unless explicitly approved. Keep Flutter models aligned with the backend when an API change is approved, and update `docs/API_CONTRACT.md` and `docs/CONFIG_KEYS.md` in the same change.
+11. **Cross-app / cross-stack** — If a change affects another app or the interaction between customer, pilot, backend and admin, stop and get approval.
+12. **Architecture first** — Follow feature-first Flutter (`features/*` + `core/*`), Riverpod, Dio, `go_router`, and the Fastify module layout. Do not invent new patterns when existing ones work.
+13. **Deps** — No adding, removing or upgrading pub or npm packages without genuine need and explicit approval. Check the SDK and existing packages first.
+14. **Necessary code only** — No speculative helpers, abstractions, comments or "might need later" code.
+15. **Performance & safety** — Avoid extra rebuilds, leaks, redundant API calls, N+1 queries and unbounded payloads. Dispose controllers, timers, socket and location subscriptions. Handle nulls, failures, timeouts, permissions, poor networks and duplicate actions without crashing.
+16. **Security** — Never log, hardcode or commit secrets, tokens, OTPs or PII (phone numbers, documents, exact locations). Do not weaken auth, Helmet, CORS, rate limits or secure storage. Maps and other provider keys stay server-side except platform-restricted SDK keys.
+17. **Platform** — Account for Android and iOS behaviour (layouts, plugins, permissions, background location, keyboard, lifecycle, notification permissions). Backend changes must work for both apps on both platforms.
+18. **Production mindset** — Prila handles real people, locations and money. Prefer stability over cleverness.
+
+## After changing
+19. **Verify for real** — It is not done when it compiles. Run the relevant checks (`flutter analyze`, `flutter test`, backend `typecheck`/`lint`/`test`, admin `typecheck`/`build`). Exercise success and failure paths and confirm unrelated flows are untouched.
+20. **Tests** — Reuse the project's test patterns. Cover real success, failure and edge cases for the changed logic. No coverage theatre; do not reduce coverage without approval.
+21. **Docs** — New features get a plain-language note in `docs/features/`. Record decisions in `docs/DECISIONS.md`.
+22. **Final report** — Files touched; widgets/providers/routes/models changed; APIs, socket events, config keys and data affected; root cause + fix (if a bug); tests added/run; Android/iOS/backend/admin verification as applicable; risks/limits; confirmation that unrelated code was not intentionally changed.
+
+## Absolute
+23. Ask immediately on ambiguity or conflict. Do not assume.
+24. These rules are hard constraints — do not bypass or weaken them. When rules conflict, follow the stricter one.

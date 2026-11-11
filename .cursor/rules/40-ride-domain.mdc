@@ -1,0 +1,14 @@
+---
+description: Ride-hailing domain invariants (Uber/Rapido/Ola grade)
+alwaysApply: true
+---
+# RIDE DOMAIN INVARIANTS
+- Server-authoritative state machine: requested → searching → pilot_assigned → pilot_arriving → pilot_arrived → in_progress → completed (→ paid); cancelled_by_rider | cancelled_by_pilot | cancelled_by_system | no_pilot_found. Every transition is appended to ride.timeline.
+- Upfront pricing via signed, expiring quoteId. Booking without a valid quote is rejected.
+- First pilot accept wins atomically (batch offer → CAS); losers get offer_taken. All ride actions are idempotent and safe on retry/double tap.
+- Pilot matching uses H3 dispatch (`dispatch.enabled`); see `45-dispatch.mdc`.
+- Ride start requires the rider's OTP (stored hashed).
+- Socket events are notifications; REST is the source of truth. Clients re-sync from REST after reconnect or app resume.
+- A pilot can have only one active ride; a rider can have only one active ride.
+- Never expose the rider's phone/exact home address to pilots beyond what the active ride needs.
+- Times stored in UTC, displayed IST; distances in meters; money in paise.

@@ -1,0 +1,11 @@
+---
+description: Uber-style H3 dispatch invariants (in-memory matching)
+alwaysApply: true
+---
+# DISPATCH INVARIANTS
+- **Dispatch** = finding a nearby idle pilot and offering the ride without scanning the whole city.
+- Matching hot path is **in-memory only** (`LocationStore` + H3 `cellIndex`). Never query Mongo for candidate search when `dispatch.enabled`.
+- H3 cells + `gridDisk` ring expansion; never a city-wide pilot scan.
+- **Batch offer + first accept wins**: offer to up to `batchSize` idle pilots at once; atomic Mongo assign; others get `ride:offer_taken` / card clears. Do not offer to pilots who are `offered` or `on_ride`.
+- Every dispatch / surge number comes from admin config (`dispatch.*`, `surge.*`). Rollback: `dispatch.enabled=false` uses legacy `$geoNear`.
+- Access location/offer state only through `LocationStore` / dispatch module APIs (swap Redis later without rewriting matching).

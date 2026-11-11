@@ -1,0 +1,16 @@
+---
+description: Flutter architecture, design patterns and design system for Prila customer & pilot apps
+globs: prila-customer-app/**,prila-pilot-app/**
+alwaysApply: false
+---
+# FLUTTER RULES
+- Layering: presentation (widgets) → application (Riverpod Notifiers = ViewModels) → domain (entities, use-cases) → data (repositories, DTOs, Dio API). Widgets never touch Dio, sockets, storage or plugins directly.
+- Patterns: Repository, MVVM, DI via providers, Singleton only via providers, Factory (fromJson, server-driven tile factory), Builder (markers/polylines/fare breakdown), Observer (StreamProviders for socket/location), Adapter (MapsProvider, PaymentGateway), Strategy (location update, fare display), Facade (RideSession), State (ride status enum drives UI with one exhaustive switch).
+- Immutable models with freezed + json_serializable. Exhaustive switches on sealed classes and enums.
+- Errors: map Dio and envelope errors to a typed `AppFailure`. Show ErrorState with retry; never show raw exceptions.
+- Design system: only colours, gradients, text styles and spacing from core/theme (ThemeExtension). Reuse core/widgets (PrilaGradientButton, PrilaCard, LocationPairTile, PilotInfoCard, RadarSearchAnimation, StatusChecklist, EtaBanner, SettingsTile, PrilaBottomNav…). Both light and dark mode must be checked for every screen.
+- Use const constructors, `select` to limit rebuilds, ListView.builder for lists, cached images, and dispose every controller, timer and subscription.
+- Location: request permissions with an explainer screen first; handle denied/permanently denied/service off. Pilot background location only while online.
+- Keep the customer and pilot apps' core/theme, core/network and core/widgets consistent. If one changes, propose the same change in the other.
+- Localisation: no hardcoded user-facing strings; use ARB (EN/TE for launch).
+- Every new screen has: loading, empty, error and offline states.

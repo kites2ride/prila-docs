@@ -1,0 +1,84 @@
+# Prila Config Keys
+
+Admin/backend-controlled configuration. Every key: Zod schema, versioned document, ~60s in-memory cache, admin editor, `AdminAuditLog` on change.
+
+**Bootstrap:** `GET /api/v1/app/bootstrap?app=customer|pilot&platform&build` returns the relevant subset for the client.
+
+Apps keep last-good copy and fail open to safe defaults (except maintenance + required update).
+
+## Singletons (one document per key)
+
+| Key | Shape (summary) | Default (proposal) | Readers | Notes |
+|-----|-----------------|--------------------|---------|-------|
+| `app_config_customer` | feature flags, home layout, languages, location interval hints, cancel/rating lists refs | flags mostly `false`; home tiles Bike/Auto/Parcel·Logistics; langs `en,te` | customer app, admin | Never put money here |
+| `app_config_pilot` | feature flags, KYC doc list by vehicle type, location update interval/distance, languages | KYC: DL, RC, ID, selfie, bank/UPI; location interval from matching-related ops | pilot app, admin | Background location only while online |
+| `app_update` | per app × platform: `{ minBuild, latestBuild, storeUrl }` | `0` disables rule | both apps (also public update-policy), admin | build &lt; min → required; &lt; latest → optional once/run |
+| `home_promo` | per app: image URL, title, CTA, frequency, audience, schedule, deep link, `campaignId` | empty / disabled | customer (and pilot if used), admin | Not during required update, active ride, onboarding |
+| `matching` | search radius m, batch size, accept timeout s, retries, max search time s, quote TTL s | e.g. radius 3000, batch 5, accept 15s, max search 120s, quote TTL 120s | legacy `$geoNear` when dispatch off; quote TTL always | Keep for rollback + quote TTL |
+| `dispatch` | enabled, h3Resolution, maxRingK, minCandidates, maxPickupDistanceM, offerTimeoutSec, batchSize, researchDelaySec, maxSearchSec, locationTtlSec, sweep/persist intervals, maxAccuracyM | enabled true; res 8; ring 3; min 5; 3000m; **15s**; batch 5; research 5s; max 120s; ttl 30s | backend dispatch hot path; admin | **Tune with real data**; `enabled:false` → `$geoNear` |
+| `surge` | enabled, h3Resolution, windowMin, table[], maxMultiplier | enabled **false**; res 7; window 10m; max 1.5 | estimate (snapshot into quote); admin heatmap | Off until launch; same H3 idea as Uber calm→busy |
+| `pilot_quality` | minRatingToGoOnline, maxCancelRate7d, minTripsForCancelRate, autoSuspendEnabled | 3.0 / 0.5 / 5 / false | pilot go-online gate; admin editor | Suspension is admin action in v1 |
+| `support` | support phone, WhatsApp, SOS numbers, terms URL, privacy URL | TBD with owner | both apps, admin | |
+| `maintenance` | `{ enabled, message, allowAdmin }` | `enabled: false` | bootstrap both apps, admin | Blocks app UX when enabled |
+
+## Feature flags (inside app configs)
+
+| Flag | Default | Who | Purpose |
+|------|---------|-----|---------|
+| `wallet` | off | customer, pilot | Wallet screens |
+| `parcel` | off until city enables | customer | Parcel service tile |
+| `online_payments` | off until ~day 15 | customer | UPI online; cash always available |
+| `upi` | off until ~day 15 | customer | Alias/flag for UPI path |
+| `coupons` | off | customer | FIRST100 / RIDE5 / code entry at estimate |
+| `student_coupon` | off | customer | STUDENT1 — requires `studentVerified` |
+| `prila_shakti` | off | customer | Female rider can request female-only matching |
+| `prila_shakti_strict` | on (when Shakti on) | matching | Hard filter female pilots only (vs soft preference later) |
+| `collect_cancel_dues_on_next_ride` | off | customer | Ola-style cancel dues — deferred |
+| `referrals` | off | customer | |
+| `scheduled_rides` | off | customer | |
+| `chat` | off | both | In-ride chat |
+
+## Collections (not singletons, still admin-controlled)
+
+| Collection | Fields (summary) | Readers | Notes |
+|------------|------------------|---------|-------|
+| `cities` | name, slug, timezone, enabled, services[] | bootstrap (city resolve), admin | |
+| `zones` | cityId, GeoJSON polygon, enabled | serviceability, admin map editor | |
+| `services` | type `bike` \| `auto` \| `parcel` \| `logistics`, name, iconUrl, order, enabled, capacity, maxWeightKg? | bootstrap home tiles, admin | Parcel ≤5 kg; Logistics >5 kg |
+| `fare_rules` | per city × service: base, perKm, perMin, minFare, night, surge, waiting, cancelFee, platformFee | estimate only on server | Snapshot version onto ride |
+| `commission_rules` | per city (optional per service): mode `percentage` \| `fixed` \| `subscription`, value/paise, subscriptionPeriod? | ledger + admin | All three modes supported; clear labels |
+| `cancellation_reasons` | code, label, actor (rider/pilot), active | apps, admin | |
+| `rating_tags` | code, label, for (rider/pilot), active | apps, admin | |
+| `nudge_rules` | trigger, audience, delay, message, deep link, enabled, cooldown | cron worker, admin | Daily cap from config |
+
+## Bootstrap payload (conceptual)
+
+```ts
+{
+  version: number,
+  maintenance: { enabled: boolean, message?: string },
+  update: { minBuild: number, latestBuild: number, storeUrl: string, mode: 'none'|'optional'|'required' },
+  flags: Record<string, boolean>,
+  city?: { id, slug, name, services: ServiceTile[] },
+  home?: { tilesOrder, promoSection, recentPlacesEnabled },
+  matchingHints?: { acceptTimeoutSec, searchRadarCopy? }, // display only
+  support: { phone, whatsapp, sos, termsUrl, privacyUrl },
+  languages: string[], // e.g. ['en','te']
+  topics: { city?: string, segments: string[] },
+  kycDocuments?: KycDocReq[], // pilot
+  copy?: { promos?, notifications? }
+}
+```
+
+## Cache and audit
+
+- Server: ~60s in-memory cache per singleton key; bump `version` on PATCH.
+- Admin PATCH → Zod validate → write → `AdminAuditLog` `{ actor, key, before, after, at }`.
+- Clients: secure storage last-good; built-in safe defaults for cold start only — **no business numbers in Flutter**.
+
+## Changelog
+
+| Date | Change |
+|------|--------|
+| 2026-11-11 | Initial key list from Phase 0 product brief |
+| 2026-11-11 | Phase 6: home_promo admin editor live; nudge_rules cron wired |

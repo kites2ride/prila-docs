@@ -1,0 +1,11 @@
+---
+description: Prila is admin/backend controlled — ~80% of behaviour comes from server config
+alwaysApply: true
+---
+# SERVER-DRIVEN RULES
+1. Before adding any value, list, text, rule, timeout, price, flag or toggle to a Flutter app, ask: "Should ops change this without an app release?" If yes, it belongs in a config singleton or collection managed from the admin panel.
+2. Fare, surge, fees, commission, matching, cancellation rules, serviceability and KYC requirements are computed and enforced ONLY on the backend. Apps display server results; they never calculate money.
+3. Every admin-editable config: Zod schema, versioned singleton/collection, short in-memory cache, admin editor screen, AdminAuditLog entry, and a row in docs/CONFIG_KEYS.md.
+4. Apps read config through the bootstrap/config provider only, keep the last good copy, and fall back to safe defaults. A config failure must never block the app or crash it (fail open, except maintenance mode and required updates).
+5. New user-facing features ship behind a server feature flag (default off) so they can be enabled per city.
+6. Home tiles, banners, promos, cancel reasons, rating tags, support contacts and enabled languages are server-driven lists rendered by factories, not hardcoded widgets.

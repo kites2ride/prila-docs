@@ -1,0 +1,12 @@
+---
+description: Prila admin panel (Vite + React + Tailwind) patterns copied from Be Ther
+globs: prila-admin/**
+alwaysApply: false
+---
+# ADMIN RULES
+- One adminFetch (Bearer from sessionStorage; on 401 clear and go to login) and one useAdminQuery (AbortController on URL/filter change).
+- Date filters: YYYY-MM-DD in UI → IST day bounds (T00:00+05:30 / T23:59:59.999+05:30) to the API.
+- Lists: page/limit/total + useStickyState filters + shared ListPage and Pager.
+- Every config editor: validate before save, show diff/confirm for money and matching settings, show success/failure, reflect the new version.
+- Destructive or money-affecting actions (reject KYC, suspend, cancel ride, fare changes) require a confirm dialog with reason.
+- No secrets in the frontend bundle; only the restricted Maps JS key via env.

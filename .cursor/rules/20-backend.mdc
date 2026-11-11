@@ -1,0 +1,16 @@
+---
+description: Fastify + Mongo + Zod + Socket.io rules for prila-backend
+globs: prila-backend/**
+alwaysApply: false
+---
+# BACKEND RULES
+- Module layout: src/modules/<module>/{routes,schemas,service,model}.ts. Routes are thin; services hold logic; Zod validates every body, query, param and env var.
+- Envelope on every response: { ok: true, data } | { ok: false, error: { code, message } }. Stable error codes.
+- Auth: JWT with typ 'access' (rider), 'pilot' (pilot), 'admin' (admin, 8h). Each route uses the matching preHandler. Rate-limit login, OTP and booking.
+- Ride status changes only through the ride state machine service, with atomic conditional updates (findOneAndUpdate on the expected status) and idempotency keys for booking/accept/cancel/complete.
+- Money in integer paise; store fare breakdown + config version on each ride; ledger entries are append-only.
+- Geo: GeoJSON Point + 2dsphere indexes; $geoNear for matching; city resolution by polygon.
+- Socket.io: JWT on handshake, rooms ride:<id>/pilot:<id>, throttle inbound location, never trust client-sent fares or status.
+- Indexes declared on every queried field; paginate every list (page/limit/total, limit capped).
+- Logs: pino with redaction of tokens, OTPs, phone numbers, document URLs and precise coordinates.
+- Admin writes create an AdminAuditLog entry.
