@@ -1,0 +1,64 @@
+---
+description: Rapido-simple UX, implicit state machines, and UX/DX/AX decisions for Prila UI work
+alwaysApply: false
+---
+# PRILA UX / DX / AX (apply intelligently)
+
+Use this rule whenever changing UI, navigation, copy, icons, branding, or client flows. Combine with `ui-ux-pro-max` skill for design searches. **Do not break ride/auth contracts** (`40-ride-domain`, `01-server-driven`).
+
+## Product bar (Rapido-simple)
+- An illiterate or first-time user must complete book / accept / navigate with **icons + one primary CTA**, not dense text.
+- One job per screen. One primary action. Tap targets ≥ 48dp. High contrast in light and dark.
+- Brand gradient **only** on logo, primary CTAs, and sparse accents — never rainbow every widget.
+- Prefer large service tiles, clear pickup/drop pins (green / pink), full-width pill CTAs.
+- Screenshots and moodboards are **references**, not pixel targets. Improve clarity; do not clone decorative chrome.
+
+## Elevate UX + DX + AX together
+When choosing an approach, prefer the option that improves all three:
+1. **UX** — fewer steps, obvious next action, readable offline/poor-network states.
+2. **DX** — reuse `core/widgets` + theme tokens; no one-off colours/sizes in features.
+3. **AX** — explicit state enums/names matching backend ride states; document transitions in code/docs so agents do not invent parallel flows.
+
+If those conflict, **UX safety and server authority win** (no client fare/math; REST truth after sockets).
+
+## Implicit state machines (keep explicit in code)
+
+### Ride (server-authoritative)
+`requested → searching → pilot_assigned → pilot_arriving → pilot_arrived → in_progress → completed (→ paid)`  
+Cancels: `cancelled_by_rider | cancelled_by_pilot | cancelled_by_system | no_pilot_found`  
+UI must mirror these labels; never invent client-only ride statuses.
+
+### Rider booking UI
+`idle_home → pick_service → set_route → quote_ready → finding_pilot → assigned → tracking → rate_complete`  
+Back/cancel must map to server cancel rules; double-tap safe.
+
+### Pilot offer UI
+`offline | online_idle → offer_presented → (accepted | skipped/offer_taken) → en_route → arrived → trip → payout_idle`  
+Only one active offer/ride; honour `ride:offer_taken`.
+
+### Auth / gates
+`splash → permissions → phone → otp → (profile|kyc)_required? → home`  
+Pilot KYC: `draft → submitted → under_review → approved|rejected`.
+
+### Theme
+`light ↔ dark` (persisted). Toggle in Account; do not fight system unless user chose manual.
+
+### Navigation
+Bottom nav ≤ 4 tabs; each tab owns a stack; deep links restore the correct machine state via REST resync.
+
+### Admin
+`logged_out → session → section pages`; SPA refresh must not blank (history fallback). Mutations idempotent where rides/money involved.
+
+### Transient UI machines
+Loading / empty / error / success for every list & form; permission denied; socket reconnect → REST resync; maintenance / force-update from bootstrap.
+
+## Brand assets
+- Wordmark + mark live under app `assets/brand/` and `/var/www/prila/brand/` / admin `public/brand/`.
+- Prefer **flat SVG/PNG**; avoid glossy 3D AI artefacts in product UI.
+- Gradient tokens stay as in `docs/UI_REFERENCE.md` (yellow→orange→pink→purple→cyan).
+
+## Do not
+- Redesign whole apps without an approved scope.
+- Hardcode fares, surge, or matching client-side.
+- Add emoji as icons; use SVG/Material/Cupertino consistently.
+- Commit secrets or raw WhatsApp reference dumps into release asset folders.
