@@ -3,7 +3,7 @@
 Client screens are **references**, not pixel-perfect targets. Build a clean, minimal, modern, professional UI. Brand gradient only on CTAs, logo, and sparse accents — not a colourful treatment on every screen.
 
 Saved assets: `docs/ui-reference/customer-app-flow.jpg`, `pilot-app-flow.jpg`, `pilot-account-theme.png`.  
-Brand kit: `docs/brand/` (mark, wordmarks, pilot icon). Moodboards are **references only** — ship Rapido-simple UI per `.cursor/rules/50-ux-rapido-ax.mdc`.
+Brand kit: `docs/brand/` (vector masters + usage in `docs/brand/README.md`). Moodboards are **references only** — ship Rapido-simple UI per `.cursor/rules/50-ux-rapido-ax.mdc`.
 
 **Font:** Poppins (bundled). **Languages (launch):** English, Telugu.
 

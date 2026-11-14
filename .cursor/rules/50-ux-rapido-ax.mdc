@@ -53,7 +53,8 @@ Bottom nav ≤ 4 tabs; each tab owns a stack; deep links restore the correct mac
 Loading / empty / error / success for every list & form; permission denied; socket reconnect → REST resync; maintenance / force-update from bootstrap.
 
 ## Brand assets
-- Wordmark + mark live under app `assets/brand/` and `/var/www/prila/brand/` / admin `public/brand/`.
+- Source of truth: `docs/brand/svg/` (see `docs/brand/README.md`). Apps use `core/widgets/prila_brand.dart` (`PrilaWordmark`, `PrilaMark`, `PrilaLockup`) — never raw asset paths. Admin uses `public/brand/*.svg`.
+- Never ship files from `docs/brand/reference/` (founder artwork).
 - Prefer **flat SVG/PNG**; avoid glossy 3D AI artefacts in product UI.
 - Gradient tokens stay as in `docs/UI_REFERENCE.md` (yellow→orange→pink→purple→cyan).
 
