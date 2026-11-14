@@ -20,6 +20,7 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 | `pilot_quality` | minRatingToGoOnline, maxCancelRate7d, minTripsForCancelRate, autoSuspendEnabled | 3.0 / 0.5 / 5 / false | pilot go-online gate; admin editor | Suspension is admin action in v1 |
 | `support` | support phone, WhatsApp, SOS numbers, terms URL, privacy URL | TBD with owner | both apps, admin | |
 | `maintenance` | `{ enabled, message, allowAdmin }` | `enabled: false` | bootstrap both apps, admin | Blocks app UX when enabled |
+| `maps` | Google cost controls — see section below | cheapest safe settings | backend maps module + estimate; admin "Maps (cost)" | `enabled:false` = zero Google calls |
 
 ## Feature flags (inside app configs)
 
@@ -70,6 +71,26 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 }
 ```
 
+## `maps` (Google Maps Platform cost controls)
+
+| Field | Default | Why |
+|-------|---------|-----|
+| `enabled` | `true` | Kill switch. Off → autocomplete/place/reverse `MAPS_UNAVAILABLE`; estimate uses straight-line fallback |
+| `autocompleteMinChars` | `3` | Shorter queries answered locally (free) |
+| `autocompleteRateLimitPerMin` | `30` | Per user |
+| `placeRateLimitPerMin` / `reverseRateLimitPerMin` | `20` / `20` | Per user |
+| `autocompleteDebounceMs` | `400` | Client hint |
+| `languageCode` / `regionCode` | `en` / `IN` | English place names; results restricted to India |
+| `biasRadiusM` | `20000` | Bias circle around user (or launch city centre); Google max 50 km |
+| `timeoutMs` | `4000` | Then `MAPS_UNAVAILABLE` / route fallback |
+| `routeTrafficAware` | `false` | `true` = pricier Compute Routes SKU |
+| `routeTravelModeByService` | bike/parcel `TWO_WHEELER`, auto/logistics `DRIVE` | Cache shares routes across services with the same mode |
+| `routeCacheTtlSec` | `900` | Same pickup/drop (~11 m) → no new call on refresh |
+| `routeFallbackRoadFactor` | `1` | Straight-line × factor when Google unavailable (ops may set ~1.3) |
+| `reverseCacheTtlSec` / `placeCacheTtlSec` | `86400` | Max 30 days (Google ToS for cached lat/lng) |
+
+Secrets are **not** config: `GOOGLE_MAPS_SERVER_KEY` lives only in the server `.env`.
+
 ## Cache and audit
 
 - Server: ~60s in-memory cache per singleton key; bump `version` on PATCH.
@@ -82,3 +103,4 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 |------|--------|
 | 2026-11-11 | Initial key list from Phase 0 product brief |
 | 2026-11-11 | Phase 6: home_promo admin editor live; nudge_rules cron wired |
+| 2026-11-15 | `maps` singleton (Google cost controls) |

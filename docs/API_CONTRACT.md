@@ -27,9 +27,9 @@
 
 | Method | Path | Auth | Status | Notes |
 |--------|------|------|--------|-------|
-| POST | `/rides/estimate` | rider | planned | signed `quoteId` + TTL |
+| POST | `/rides/estimate` | rider | **live** | signed `quoteId` + TTL; one Google Compute Routes call (cached) → `distanceM`, `durationSec`, `route: { polyline \| null, source: 'google' \| 'haversine' }` |
 | POST | `/rides` | rider | planned | book with `quoteId` |
-| GET | `/rides/:id` | rider/pilot | planned | source of truth |
+| GET | `/rides/:id` | rider/pilot | planned | source of truth; includes `routePolyline` (from estimate, never recomputed) |
 | POST | `/rides/:id/cancel` | rider/pilot | planned | reason + fee rules |
 | POST | `/pilot/rides/:id/accept` | pilot | **live** | atomic first-wins |
 | POST | `/pilot/rides/:id/skip` | pilot | **live** | |
@@ -39,6 +39,20 @@
 | POST | `/rides/:id/arrived` | pilot | planned | |
 | POST | `/rides/:id/start` | pilot | planned | OTP hash check |
 | POST | `/rides/:id/complete` | pilot | planned | |
+
+## REST — Maps (Google proxy — apps never hold the server key)
+
+All require a rider **or** pilot token. Search text / coordinates are kept out of access logs.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/maps/autocomplete?q&sessionToken&lat&lng` | Places Autocomplete (New). `q` &lt; `maps.autocompleteMinChars` → `{ suggestions: [] }` with **no** Google call. Bias: circle (`maps.biasRadiusM`) around `lat,lng`, else launch city centre; restricted to India. → `{ suggestions: [{ placeId, mainText, secondaryText }] }` |
+| GET | `/maps/place?placeId&sessionToken` | Place Details (New), field mask `location,formattedAddress` (Essentials SKU). Ends the search session. Cached per placeId. → `{ placeId, lat, lng, address }`. Use the suggestion's `mainText` as the place name. |
+| GET | `/maps/reverse?lat&lng` | Geocoding (reverse). Rounded to 4 dp (~11 m) and cached. Plus-code-only results skipped. → `{ lat, lng, address \| null }` |
+
+**Session tokens:** the app creates one UUID v4 when the search screen opens, sends it with every autocomplete keystroke and with the final `/maps/place`, then discards it. Opening search again = new token.
+
+**Errors:** `MAPS_UNAVAILABLE` (503: Google down / denied / timeout / `maps.enabled=false` / key missing → app shows retry), `RATE_LIMITED` (429, per-user per-minute from config), `PLACE_NOT_FOUND` (404), `VALIDATION_ERROR` (400).
 
 ## REST — Admin
 
@@ -90,6 +104,13 @@
 
 *(Additional admin routes: riders, pilots, KYC, cities/zones, services/fares, matching, push, promo, reports, analytics, locations, nudges, SOS, audit, ledger — document as implemented.)*
 
+### Admin — Maps cost
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/admin/maps/usage` | Billable Google calls vs cache hits vs skips since start/reset (per instance) + field masks in use |
+| POST | `/admin/maps/usage/reset` | Reset counters (e.g. before measuring one test ride) |
+
 ## Socket.io
 
 | Namespace | Room | Event | Direction | Status | Notes |
@@ -112,6 +133,9 @@
 | `RIDE_STATE_INVALID` | Illegal transition | planned |
 | `NO_PILOT_FOUND` | Matching exhausted | planned |
 | `MAINTENANCE` | Maintenance mode | planned |
+| `MAPS_UNAVAILABLE` | Google Maps call failed / disabled — retry | **live** (503) |
+| `RATE_LIMITED` | Per-user maps limit hit | **live** (429) |
+| `PLACE_NOT_FOUND` | Unknown / stale placeId | **live** (404) |
 
 ## Changelog
 
@@ -119,3 +143,4 @@
 |------|--------|
 | 2026-11-11 | Skeleton created (Phase 0) |
 | 2026-11-11 | Phase 1 auth, bootstrap, config, uploads, socket namespaces |
+| 2026-11-15 | Maps module: `/maps/autocomplete`, `/maps/place`, `/maps/reverse`; estimate uses Compute Routes + `route`; `/admin/maps/usage` |
