@@ -85,6 +85,20 @@ Implement colours/spacing via `ThemeExtension` — no hardcoded colours/sizes in
 
 **Global gates:** update dialog, maintenance screen, home promo.
 
+### Booking flow as built (Step 4)
+
+Rapido/Uber pattern, icon-first, one primary action per screen. Brand gradient only on the logo and the main button. Pickup is always **green (circle)**, drop is always **pink (square)**: dots, pins and map markers all use these.
+
+| Screen | Route | What the rider does | States handled |
+|--------|-------|---------------------|----------------|
+| Home | `/home` | Big "Where to?" bar; Bike / Auto large tiles, other services as rows; Home / Work shortcuts and 3 recents (one tap → fare screen) | active ride on top, "not in your area" notice from bootstrap |
+| Search (set_route) | `/book` | Pickup defaults to current location; type drop. Empty: Set on map → saved → recents. Typing: own recents, ops landmarks, then Google ("Powered by Google") | location off / denied / denied forever, offline, search down, no results |
+| Set on map | `/book/map?end=pickup\|drop` | Drag the map under a fixed pin; address appears when the map stops; Confirm | address lookup failed (can still confirm) |
+| Fare (quote_ready) | `/book/confirm` | Route line + pins; switch service; ₹ fare, km · min, Cash; Book | loading skeleton, out of service area, offline / error + Retry, quote expired → refreshed |
+| Tracking | `/ride/:id` | Map with route and pilot arrow gliding between updates; status, ETA, OTP below | re-centre after the rider pans |
+
+**Cost rules in the UI:** search waits for `maps.autocompleteMinChars` and debounces by `maps.autocompleteDebounceMs` (both from bootstrap). One session token per search, ended by the place lookup. Address lookup runs only after the map settles. No Google calls during a ride.
+
 ## Pilot app screens (v1)
 
 1. Splash  
@@ -101,6 +115,34 @@ Implement colours/spacing via `ThemeExtension` — no hardcoded colours/sizes in
 12. My Review  
 13. Wallet — balance, platform dues, payouts  
 14. Account — current booking, history, my account, language, dark mode, log out, delete, version  
+
+### Trip screen as built (Step 5)
+
+One screen for the whole trip (`/ride/:id`): map on top, a panel below with **one instruction, one place, one action**.
+
+| Stage (ride status) | Heading | Map | Action |
+|---|---|---|---|
+| `pilot_assigned` / `pilot_arriving` | Go to pickup · "1.2 km to pickup" | own blue dot + green pickup pin | Navigate · **I've arrived** |
+| `pilot_arrived` | Ask rider for OTP | pickup pin | 4 OTP boxes → **Start trip** (enabled at 4 digits; wrong OTP clears the boxes) |
+| `in_progress` | Drop the rider · "Trip 4.3 km" | stored route line (dashed straight line if none) + pink drop pin | Navigate · "Collect ₹48 cash" · **Complete trip** |
+
+- **Navigate** hands off to the phone's maps app: Android → Google Maps turn-by-turn (`mode=l` two-wheeler for bike/parcel, `d` for auto); iPhone → Google Maps app, else Apple Maps; last resort → Google Maps web. No Google API cost to Prila.
+- The map fits pilot + target on load and on each stage change; a re-centre button appears only after the pilot pans.
+- The screen follows the 2 s active-ride poll, so a rider cancel shows without a manual refresh.
+- Offer card on home shows "x km to pickup · Trip y km" (computed on the phone).
+
+## Admin — Live map (Step 6)
+
+Separate page (**Live map**, second in the menu), one city at a time (dropdown; remembers the last city).
+
+- **Refresh:** every 5 s the page asks the backend for the city's pilots and live rides and moves the dots (1 s glide); the Google map itself loads once. Paused while the browser tab is hidden. "Updated Xs ago" turns red after 15 s without a successful update.
+- **Pilot dots** (letter = B/A/P/L vehicle): green = free, amber = deciding on an offer, purple = on a ride, grey = no GPS within `dispatch.locationTtlSec` (not getting rides).
+- **Rides:** pink pulse = rider looking for a pilot (at pickup); dashed purple line from green pickup dot to pink drop square = ride in progress.
+- **"Right now" counts** double as filters (click a row to show only those).
+- **Layers** (checkboxes): Pilots, Rides, Service zones (on by default); **Busy areas right now** and **Riders turned away** (off by default).
+  - Busy areas: surge-size hexes (~5 km²), riders in the last 10 min vs free pilots; yellow balanced → orange → red (send pilots). Refreshes every 30 s.
+  - Riders turned away: ~0.7 km² hexes outside zones within 40 km of the city, last 90 days; darker = more attempts (where to expand).
+- **Click a dot or line** → side card (pilot: name, vehicle number, status, last GPS, current ride; ride: status, from/to, waiting/booked time, pilot, ride id) with a link to Pilots / Rides.
 
 ## Implementation notes
 

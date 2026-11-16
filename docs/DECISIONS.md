@@ -129,3 +129,64 @@ Dated log. Append new entries; do not rewrite history.
 - Auth: `@fastify/jwt` (primary); no separate `jose` unless needed later
 - TypeScript: `^5.9` (stable line; avoid TS 7 until needed)
 - Admin/Flutter deps remain proposed until their phases
+
+---
+
+## 2026-11-15 — Google Maps through the backend + geo-fencing
+
+**Status:** Accepted (owner chose option A)
+
+**Context:** Paid Google lookups (Places, Routes, Geocoding) need cost control and key safety; ops must decide where Prila operates.
+
+**Decision:**
+
+- Apps hold only map-display keys. Places / Geocoding / Routes go through `/maps/*` with the server key (IP-restricted). Routes is server-only regardless, because route distance sets the fare.
+- Place Details requests `location,formattedAddress` only (Essentials SKU); the place name comes from the autocomplete suggestion.
+- Recents, saved places and ops-curated landmarks are searched before Google (Step 4).
+- Geo-fencing: pickup AND drop must be inside enabled service zones of the same city that offer the service; blocked zones stop pickups only and override service zones; pilots go online only inside service zones for their vehicle type. One shared decision function serves estimate, booking (re-check), go-online, bootstrap and the admin "Test a point".
+- Enforcement stays off until the first service zone is drawn; disabling cities never re-opens service.
+- Zone edits are validated server-side (no self-crossing, size limits), versioned (optimistic lock) and audited. No Google Drawing Library (removed May 2026).
+
+**Consequences:** Demand turned away outside zones is stored per H3 cell for expansion decisions (90-day TTL). In-memory caches / limiters are per instance; move to Redis when we run more than one API instance.
+
+## 2026-11-16 — Pilot navigation hands off to Google Maps / Apple Maps
+
+**Status:** Accepted (owner)
+
+**Context:** Pilots need turn-by-turn to pickup and drop. In-app navigation (Google Navigation SDK) is paid per trip, heavy, and needs extra review; every Indian ride app hands off to Google Maps.
+
+**Decision:** The pilot trip screen shows Prila's own map (free mobile Maps SDK, stored route polyline, zero web-service calls) and a **Navigate** button that opens Google Maps (two-wheeler mode for bike/parcel on Android), falling back to Apple Maps on iPhone, then Google Maps web.
+
+**Consequences:** No navigation cost to Prila; the pilot leaves the app while driving and returns to tap the next action. Android `<queries>` and iOS `LSApplicationQueriesSchemes` (`comgooglemaps`) were added. Also enabled core library desugaring in both apps (required by `flutter_local_notifications`; build-time only).
+
+## 2026-11-16 — KYC review, pilot cancel, parcel payment
+
+**Status:** Accepted (owner)
+
+**Decision:**
+
+- **KYC:** pilots submit documents to the server (`pending`). Admins get a red count badge on **KYC review** (polled every 30 s) and an optional desktop pop-up. Approve, or reject with a **mandatory reason** shown to the pilot word for word (optionally marking the wrong documents). Rejected pilots see "Your documents were rejected by the Prila admin. Reason: … Please contact admin" and can re-apply from the app, uploading only the documents marked wrong (the rest are kept on the server, so this also works after a reinstall). Only approved pilots can go online.
+- **Documents are private:** stored under `kyc/<pilotId>/`; no public URL is returned; admins view them through 5-minute signed links; the approved selfie is shown to riders through a 1-hour signed link. *Ops: make sure the R2 bucket's public access does not expose `kyc/`.*
+- **Pilot cancel (before the trip starts):** the rider is not cancelled. The ride goes back to searching (that pilot excluded), with a fresh 2-minute search, no rider fee and no pilot penalty (counted only). After the trip starts, only support can cancel.
+- **Parcels:** the rider chooses **Pay at pickup** (sender pays; the pilot confirms cash before starting) or **Pay at drop** (receiver pays). If the receiver refuses, the pilot taps "Receiver didn't pay": the ride completes, the pilot owes no commission on it, and ops follow up from Rides → Payment not collected. A pilot can call the sender during an active parcel. If the sender refuses at pickup, the request ends.
+- **Call sender uses the real number** (owner request), limited to the assigned pilot of an active parcel and counted. Number masking needs a paid calling provider (later).
+- **Security fixes found while testing:** a pilot can accept only a ride offered to them (and not one they skipped or cancelled); going online requires approved KYC.
+
+**Consequences:** Money for "receiver didn't pay" rides is settled manually by ops for now.
+
+## 2026-11-16 — Time, demand and traffic in the fare
+
+**Status:** Accepted (owner)
+
+**Decision:**
+
+- **Rush hour:** fixed time bands per city with their own multiplier (admin → Cities → Pricing times). No Google cost.
+- **Live traffic:** available (`maps.routeTrafficAware`) but **off by default**. When on, the extra jam minutes are charged at the per-minute rate; Google's no-traffic time is the "normal" trip.
+- **Night:** night hours per city (admin), multiplier per service on the fare rule (admin).
+- **Live surge ("high demand"): on by default** with the table <1.5 → 1×, 1.5 → 1.2×, 2.5 → 1.4×, 4 → 1.5× (riders asking ÷ free pilots near the pickup, last 10 min). Demand counts **different riders**, so refreshing never raises your own price.
+- **Overall cap:** night × rush × demand × traffic never exceed **1.5× the normal fare** (per city; admin may lower, not raise).
+- **Coupon after surge** (bug fix): surge used to be applied after the coupon and partly cancelled the discount.
+- **Rider sees why:** "Night fare", "Rush hour", "High demand", "Heavy traffic" and "1.2× the normal fare" on the fare screen. The price stays locked at the quote.
+
+**Consequences:** Existing databases keep their stored `surge.enabled` value; turn surge on in admin → Surge after deploying.
+
