@@ -15,10 +15,11 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 | `app_update` | per app × platform: `{ minBuild, latestBuild, storeUrl }` | `0` disables rule | both apps (also public update-policy), admin | build &lt; min → required; &lt; latest → optional once/run |
 | `home_promo` | per app (`customer`/`pilot`): `enabled`, `title` (≤60), `body` (≤140), `cta` (≤24), `imageUrl` (https only), `deepLink` (`prila://…` or https), `frequency`, `audience` (`all`/`new`/`city` + `cityIds`), `startsAt`/`endsAt` (ISO, edited in IST), `campaignId` (required when frequency=once). Bootstrap hides the promo outside the window / for non-matching cities | empty / disabled | customer (and pilot if used), admin | Not during required update, active ride, onboarding |
 | `matching` | search radius m, batch size, accept timeout s, retries, max search time s, quote TTL s | e.g. radius 3000, batch 5, accept 15s, max search 120s, quote TTL 120s | legacy `$geoNear` when dispatch off; quote TTL always | Keep for rollback + quote TTL |
-| `dispatch` | enabled, h3Resolution, maxRingK, minCandidates, maxPickupDistanceM, offerTimeoutSec, batchSize, researchDelaySec, maxSearchSec, locationTtlSec, sweep/persist intervals, maxAccuracyM | enabled true; res 8; ring 3; min 5; 3000m; **15s**; batch 5; research 5s; max 120s; ttl 30s | backend dispatch hot path; admin | **Tune with real data**; `enabled:false` → `$geoNear` |
+| `dispatch` | enabled, h3Resolution, maxRingK, minCandidates, maxPickupDistanceM, offerTimeoutSec, batchSize, researchDelaySec, maxSearchSec, **boostStepPaise, boostMaxPaise**, locationTtlSec, sweep/persist intervals, maxAccuracyM | enabled true; res 8; ring 3; min 5; 3000m; **15s**; batch 5; research 5s; max 120s; boost step 1000 / cap 5000 paise (₹10 / ₹50, cap 0 = off); ttl 30s | backend dispatch hot path; admin | **Tune with real data**; `enabled:false` → `$geoNear` |
 | `surge` | enabled, h3Resolution, windowMin, table[], maxMultiplier | enabled **true**; res 7; window 10m; table <1.5→1×, 1.5→1.2×, 2.5→1.4×, 4→1.5×; max 1.5 | estimate (snapshot into quote, before coupon, inside the city cap); admin heatmap | Demand = different riders asking in the window (refreshes count once). Existing databases keep their stored value: turn it on in admin → Surge |
 | `pilot_quality` | minRatingToGoOnline, maxCancelRate7d, minTripsForCancelRate, autoSuspendEnabled | 3.0 / 0.5 / 5 / false | pilot go-online gate; admin editor | Suspension is admin action in v1 |
 | `support` | support phone, WhatsApp, SOS numbers, terms URL, privacy URL | TBD with owner | both apps, admin | |
+| `account_menu` | Customer Account tab: sections → items (title/subtitle/body per language, icon, tint, status, flag, action) — see "Account menu" below | tiles: My Rides / Wallet / Notifications | customer app, admin | Layout + copy only. **Never put money, secrets or user data here.** Missing key → app shows built-in nav tiles only |
 | `maintenance` | `{ enabled, message, allowAdmin }` | `enabled: false` | bootstrap both apps, admin | Blocks app UX when enabled |
 | `zones` | geo-fencing rules — see section below | enforce on, drop inside on, pilots inside on | estimate/book/pilot online/bootstrap; admin "Zone rules" | Zones themselves are the `zones` collection |
 | `maps` | Google cost controls — see section below | cheapest safe settings | backend maps module + estimate; admin "Maps (cost)" | `enabled:false` = zero Google calls |
@@ -34,7 +35,10 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 | `coupons` | off | customer | FIRST100 / RIDE5 / code entry at estimate |
 | `student_coupon` | off | customer | STUDENT1 — requires `studentVerified` |
 | `prila_shakti` | off | customer | Female rider can request female-only matching |
-| `prila_shakti_strict` | on (when Shakti on) | matching | Hard filter female pilots only (vs soft preference later) |
+| `prila_shakti_strict` | on (when Shakti on) | matching | Hard filter female pilots only (vs soft preference later). **No fallback**: a rider with no Shakti Captain gets an explicit choice in the app, never a silent switch |
+| `age.minSignupAge` (`MIN_SIGNUP_AGE`) | 17 | customer (`app_config_customer`) | Rider must be at least this old (server computes age from DOB in IST) |
+| `age.studentMinAge` (`STUDENT_MIN_AGE`) | 17 | customer | Student coupon / badge lower bound |
+| `age.studentMaxAge` (`STUDENT_MAX_AGE`) | 21 | customer | Student coupon / badge upper bound (use 19 for under-20 only) |
 | `collect_cancel_dues_on_next_ride` | off | customer | Ola-style cancel dues — deferred |
 | `referrals` | off | customer | |
 | `scheduled_rides` | off | customer | |
@@ -53,6 +57,7 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 | `cancellation_reasons` | code, label, actor (rider/pilot), active | apps, admin | |
 | `rating_tags` | code, label, for (rider/pilot), active | apps, admin | |
 | `nudge_rules` | trigger, audience, delay, message, deep link, enabled, cooldown | cron worker, admin | Daily cap from config |
+| `service_configs` | serviceKey `bike` \| `auto` \| `parcel` \| `logistics` (unique), displayName, isVisible (default true), isComingSoon (default false), comingSoonMessage (default "Launching soon in your area!"), sortOrder 1–4 | customer Home grid (`GET /config/services`), booking guard (`POST /rides`), admin → Services Control | Hidden overrides Coming Soon. Seeded on server start. Hidden/Coming Soon service → `POST /rides` 403 (`SERVICE_UNAVAILABLE` / `SERVICE_COMING_SOON`). Distinct from `services.enabled` (fares/vehicle availability) |
 
 ## Bootstrap payload (conceptual)
 
@@ -72,6 +77,57 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
   copy?: { promos?, notifications? }
 }
 ```
+
+## Home extras (bootstrap)
+
+- `city.services[]` items may carry `subtitle` (≤40 chars) and `badge` (≤14 chars), each a string or `{ "en": "...", "te": "..." }`. Missing → the app's defaults (bike badge "Fastest").
+- `promo` (`home_promo`) drives the dark banner: `enabled`, `title`, `body`, `cta` (button label, default "Apply") and `deepLink` — an **https URL** or `/notifications` / `/saved-places`. No valid `deepLink` → the banner shows without a button.
+- The "Pickup from" address is the rider's current location reverse-geocoded by `GET /maps/reverse` (once per app session, no permission prompt).
+
+## Account menu (`account` in the bootstrap payload)
+
+Everything in the customer Account tab except the device-level rows (profile card, SOS, dark mode, language, log out) comes from here. Ops can add, hide, reorder or re-word rows without an app release. Edited in admin → App config → Account menu; audited like every config.
+
+```jsonc
+"account": {
+  "sections": [
+    { "id": "quick", "layout": "tiles",            // tiles | list | hero
+      "items": [
+        { "id": "rides",  "title": {"en":"My Rides","te":"నా రైడ్స్"}, "icon": "rides",
+          "action": {"type":"tab","value":"rides"} },
+        { "id": "offers", "title": {"en":"Offers","te":"ఆఫర్లు"}, "icon": "offer", "tint": "#FF6B3D",
+          "action": {"type":"page"} }                // opens /account/offers (generic page)
+      ] },
+    { "id": "money", "layout": "list", "title": {"en":"Money & rewards","te":"డబ్బు & రివార్డులు"},
+      "items": [
+        { "id": "coins", "title": {"en":"Prila Coins"}, "subtitle": {"en":"Earn on every ride"},
+          "body": {"en":"Longer text for the generic page"}, "icon": "coin", "tint": "#FFA000",
+          "status": "soon",                          // soon = "Soon" pill + "Coming soon" page; live = normal
+          "flag": "coins",                           // optional: hidden unless flags.coins == true
+          "enabled": true,
+          "action": {"type":"page"} }
+      ] },
+    { "id": "earn", "layout": "hero",
+      "items": [ { "id": "become-pilot", "title": {"en":"Become a Pilot"}, "subtitle": {"en":"Earn with Prila"},
+                   "icon": "bike", "action": {"type":"url","value":"https://prila.in/pilot"} } ] }
+  ]
+}
+```
+
+**Rules the app enforces (anything else is silently dropped, never crashes):**
+
+| Field | Allowed |
+|-------|---------|
+| `id` | `^[a-z0-9][a-z0-9-]{0,39}$` (section and item) |
+| text | plain string (= English) or `{ "<2-3 letter lang>": "…" }`; title ≤60, subtitle ≤90, body ≤600, section title ≤40 chars; shown as plain text only (no HTML/markdown) |
+| `icon` | one of: rides wallet bell offer card coin pass badge gift shield contacts umbrella claim redeem work group bike help info star home place language lock doc (unknown → generic icon). New names need an app release |
+| `tint` | `#RRGGBB` |
+| `layout` | `tiles` (2-column quick tiles) · `list` (card of rows) · `hero` (solid dark highlight card) |
+| `status` | `live` · `soon` |
+| `action.type` | `page` (generic `/account/<id>` page) · `tab` (`rides`\|`wallet`) · `route` (only `/notifications` and `/saved-places`; new routes need an app release) · `url` (**https only**, no credentials in the URL, opens in the external browser) |
+| limits | ≤12 sections, ≤24 items per section |
+
+Backend Zod schema should mirror the table (reject, don't just trim) and the admin editor should preview the result. When a feature gets a real screen, the app team adds a dedicated route for its `id`; ops then flips `status` to `live`.
 
 ## `zones` (geo-fencing)
 
@@ -121,6 +177,24 @@ Secrets are **not** config: `GOOGLE_MAPS_SERVER_KEY` lives only in the server `.
 | 2026-11-15 | `maps` singleton (Google cost controls) |
 | 2026-11-15 | `zones` singleton + zone type/services/version |
 | 2026-11-15 | `maps.localMinHitsToSkipGoogle`; `landmarks` collection (admin-controlled) |
+| 2026-11-27 | `service_configs` collection: per-service Show in App / Coming Soon control |
+| 2026-11-27 | Notifications: `device_tokens`, `notification_campaigns` collections; inbox gains category/type/imageUrl/isRead. Env `PUSH_DATA_ONLY_RIDE_OFFERS=true` switches pilot ride offers to data-only pushes (22 s TTL): turn on only after the pilot app with the background handler is released |
 | 2026-11-18 | Form editors for app_config_*, home_promo, dispatch, surge, maps, pilot_quality. Bounds, units, flag catalog and risk badges live in backend `configMeta.ts` / `settingsCatalog.ts` and are served by `GET /admin/config/:key/meta`; add new flags/fields there. Schemas tightened (dispatch/surge/pilot_quality ranges, surge table rules, offerTimeoutSec < maxSearchSec). `dispatch.sweepIntervalSec` / `persistIntervalSec` apply only after a backend restart |
 | 2026-11-18 | Form editors for support, maintenance, app_update. Validation: phone/SOS digits-only, https-only links, maintenance needs a message when on, app_update store links limited to Google Play / App Store, latestBuild ≥ minBuild, store link required when minBuild > 0. Forced-update and maintenance-on saves need a typed confirmation. `maintenance.allowAdmin` is stored but not enforced by the backend. Update-policy cache now cleared on save |
 | 2026-11-18 | Form editor for zones (zone rules); default out-of-area messages defined once in backend `settingsCatalog.ts`. Raw-JSON config editor removed from admin — every config key now has a form |
+| 2026-11-29 | `app_config_customer.age` (min signup age, student age range). Editable in admin → App config; returned in `/app/bootstrap` as `age` |
+
+## app_config_customer.couponsEnabled
+
+Boolean, default `false`. Master kill switch for admin-managed coupons (Admin → Growth → Coupons). Also returned in bootstrap.
+
+### Default recurring coupons (documents in the `coupons` collection, not config keys)
+
+Seeded insert-only at server start and by `npm run seed`; a restart never overwrites an admin edit or the on/off state. Both start **OFF**, public, evergreen (`expiresAt` empty).
+
+| Code | presetKey | Offer | Rule | Admin-tunable |
+|---|---|---|---|---|
+| `SHAKTHI50` | `shakthi_wednesday` | 50% off, max ₹50 | Wednesday on the Asia/Kolkata calendar, Prila Shakthi rides only (woman rider, not blocked), 2 uses per rider per IST day | max discount, min fare, per-day cap, total uses |
+| `STUDENT10` | `student_daily` | 10% off, max ₹25 | every day, approved and unexpired Student ID, 4 uses per rider per IST day | same |
+
+If a custom coupon already owns one of these codes, the seed skips it and logs a warning.

@@ -41,7 +41,7 @@ Flutter widgets live in `lib/core/widgets/prila_brand.dart`, kept identical in b
 ## Rules
 
 - Do not recolour, stretch, re-type or add effects to the logos.
-- Brand gradient only on the logo, primary CTAs and sparse accents.
+- Brand gradient only in the logo artwork. Product UI is flat (no gradients) — see `docs/UI_REFERENCE.md`.
 - Minimum wordmark height: 20 dp/px. Minimum clear space: the height of the **i** dot on every side.
 - Use the light wordmark on light surfaces and the dark wordmark on dark surfaces.
 

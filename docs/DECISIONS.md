@@ -109,8 +109,8 @@ Dated log. Append new entries; do not rewrite history.
 | App IDs | `com.prila.customer`, `com.prila.pilot` |
 | Display names | Customer: **Prila**; Pilot: **Prila Pilot** |
 | Launch services | Bike, Auto, Parcel (≤5 kg), Logistics (>5 kg). Home may group Parcel/Logistics; both are first-class service types |
-| Font | Poppins (bundled) |
-| Visual direction | Reference screens are **inspiration**, not pixel-perfect. Minimal, modern, professional; brand gradient on CTAs / logo / key accents only — not colourful on every screen |
+| Font | Plus Jakarta Sans (bundled, SIL OFL) |
+| Visual direction | Reference screens are **inspiration**, not pixel-perfect. Minimal, modern, professional; flat, zero-gradient, 85/10/5 neutral-charcoal-accent system (see UI_REFERENCE.md) |
 | SMS OTP | Provider/DLT later via env; build SMS adapter stub now; no real send until configured |
 | Domains / server | Owner provides later |
 | Firebase | **One shared** project (all flavors) |
@@ -190,3 +190,45 @@ Dated log. Append new entries; do not rewrite history.
 
 **Consequences:** Existing databases keep their stored `surge.enabled` value; turn surge on in admin → Surge after deploying.
 
+## 2026-11-29 — Profile setup, 17+ gate, student eligibility, strict Shakti stays strict
+
+- **Post-OTP profile:** new riders set name, gender and date of birth on one screen. The server computes age from DOB in IST, rejects under `minSignupAge` (17), and locks DOB after the first valid save. Only Admin (Customers page) can correct it, with an audit entry.
+- **Student eligibility:** `isStudentEligible` = age within `studentMinAge`..`studentMaxAge`, computed on the server (`isRiderEligibleForStudentCoupon`). Student coupons check it on every use, so they expire when the rider ages out. The old `studentVerified` flag no longer grants them.
+- **Notifications:** no age-based rule. All accounts at or above the minimum age follow the normal opt-in, quiet-hours and daily-cap rules.
+- **Shakti stays a hard filter** (`prila_shakti_strict`, `findCandidates`, lock path unchanged). No 15-second soft fallback. Booking shows the toggle only to female riders, OFF by default per ride. When a Shakti ride ends with no Captain the app offers "Try Shakti Again" or "Book any verified Captain"; it never switches on its own.
+- **Pilot gender is admin-only** (KYC approve or the Pilots page). Verifying a pilot as female also opts them into Shakti; any other value opts them out.
+
+
+## 2026-12-05 — Prila Shakthi: per-city switch, mutual safety cancels
+
+- **Per-city, not global.** `City.shakthiEnabled` (default off; Admin → Service areas → City & Pricing) replaces the `prila_shakti` / `prila_shakti_strict` flags as the gate. The flags remain in config but no longer affect booking or matching.
+- **Booking.** `shakthiRequested` on estimate (`shakti` accepted as the old alias), bike and auto only. Server requires city on + rider `gender=female` + not `shakthiBlocked`, else 403, and re-checks at Book. Same fare as the regular ride. Estimate returns `shakthiAvailability {bike, auto}` to eligible riders.
+- **Dispatch (`dispatch/shakthi.ts`, shared by H3 and legacy paths).** Safety-paused pilots never match. Shakthi ride: female pilots only. Regular ride: female pilots with `shakthiOnlyMode` are skipped unless the rider is a woman, or it is a parcel between 06:00 and 19:00 IST and the pilot enabled `shakthiAllowDaytimeParcels`. Ride stores `riderGender` so dispatch does no rider lookup.
+- **Gender lock.** Pilot-side gender edits after KYC `pending`/`approved` return 403 `GENDER_LOCKED`. Approval stores the declared gender if ops did not set one, and turns Shakthi-Only Mode on for women (first verification only).
+- **Rider cancel `PILOT_IDENTITY_MISMATCH`** (Shakthi rides, after assignment): fee 0, ride ends, pilot `safetyPaused` (offline, cannot go online: `SAFETY_PAUSED`), high-priority `SHAKTHI_PILOT_MISMATCH` alert.
+- **Pilot cancel `MALE_PASSENGER_ON_SHAKTHI`** (women pilots, Shakthi rides): ride re-searches, no `cancelCount`, rider `shakthiMismatchStrikes` +1; at 2 the rider is `shakthiFlagged` with a review alert. Ops clear the flag or set `shakthiBlocked`.
+- **Ops actions** are audit-logged (`shakthi.*`). Alerts live in `SafetyAlert` and show on Admin → SOS & safety alerts.
+
+## Coupons (admin-managed)
+
+- Master switch `couponsEnabled` lives in `app_config_customer` (default `false`, returned in bootstrap as `couponsEnabled` and `customerOffers.couponsEnabled`). OFF: `GET /coupons/available`, `POST /coupons/validate` and `couponCode` on `POST /rides` fail with `COUPONS_DISABLED` (403).
+- Prila absorbs the discount. The ride stores `originalFarePaise`, `discountPaise`, `finalFarePaise`; `fareTotalPaise` is what the rider pays. Pilot net and commission are computed on the PRE-discount fare. Cash dues = `commission + platformFee - discount`; if that is negative Prila credits the difference to the pilot's wallet balance. Ledger gets a `coupon_subsidy` row; `platformRevenuePaise` is reduced by the discount.
+- `usedCount` = reserved + redeemed. Reserved atomically at booking (`usedCount < maxTotalUses`), redeemed on completion, released on `no_pilot_found` / any cancellation (also the sweeper). A boost that re-opens a `no_pilot_found` ride re-reserves; if that fails the discount is removed from the ride.
+- No stacking: `couponCode` at booking is rejected (`COUPON_STACKING_NOT_ALLOWED`) when the quote already carries a student / legacy `CouponRule` discount.
+- Admin never edits `couponsEnabled` through App config by accident: the App config page carries the value through unchanged.
+- **Recurring defaults** `SHAKTHI50` (Wednesday IST, Shakthi rides) and `STUDENT10` (verified students): seeded insert-only, OFF by default, never deletable (there is no delete route at all). Their discount rule is locked; admins only tune limits.
+- **Day rules use the IST calendar** (`istWeekday`, `istDayStart`), never the server timezone. Per-day caps count reserved + redeemed uses since 00:00 IST.
+- **Expiry is computed, not stored**: a coupon past `expiresAt` is `expired` and rejected even when `isActive` is still true; rows are never auto-deleted or auto-switched.
+- **Switching a coupon ON always goes through `POST /reactivate` with the typed word CONFIRM** (the toggle endpoint only pauses). Expired custom coupons need a new future end date; exhausted ones a higher limit or unlimited. Defaults are evergreen, so reactivating an expired default clears its end date.
+- **Bug fixed on the way:** `PATCH /admin/coupons/:id` used zod `.partial()`, which keeps `.default()`s, so editing one field silently reset audience, visibility, per-rider limit, etc. Patch and create now use separate schemas.
+- **Customer app moved to the Coupons API:** `couponsEnabled` replaces `flags['coupons']`; `/rides/estimate` no longer takes a coupon; the code goes on `POST /rides` after `POST /coupons/validate`. Wallet legacy promos (`/rider/wallet`) are no longer shown in the Promotions sheet. The Account tab's "active promos" card still reads those legacy promos (left unchanged). `GET /coupons/available` ignores `shakthiRequested` (it filters Shakthi-only offers by the rider, not the trip), so a Shakthi-only offer can be listed while the rider has not picked Shakthi; validating it then says to choose Prila Shakthi.
+
+## Customer app: "Promotions" → "Coupons", full-screen Coupons page, auto-apply best (2026-12-13)
+- Rider-facing copy says **Coupons** everywhere (Wallet, Account card, Home cards); gated on `couponsEnabled`. Wallet/Account/Home entries open `/coupons` (`CouponsPage`): `Add coupon code` bar + per-offer `Book now` / `Details`. `Book now` queues that code in `pendingCouponProvider` and opens destination search.
+- Confirm Ride priority: queued/typed code is validated first (server `POST /coupons/validate`); if it does not qualify, a short reason shows and the best eligible offer takes over. With no pick, the offer with the highest server `discountPaise` (> 0) is validated and shown as `CODE · Auto-applied (-₹X)` with `Change` / `×`. `×` keeps auto-apply off until the route changes or the rider picks a coupon. The app never computes a discount.
+- `/coupons/available` now also returns `citySlugs`, `remainingUserUses`, `remainingTodayUses`.
+
+
+### Customer app: Home coupon ticket + auto-apply re-evaluation (2026-12-13)
+- Home no longer shows the big coupon cards. One slim notched ticket floats above the bottom nav (`PromoTicketBar`, `HomeCouponTicket`): shown only when `couponsEnabled`, `/coupons/available` returns an offer, and at least one offer is unseen. Seen = opened on the Coupons page (any entry point) or dismissed with ✕; saved on the phone (`SeenCouponsStore`, key `CODE:<expiresAt|evergreen>`, pruned against the latest list, cleared on logout), so it stays hidden across restarts until a new or re-dated coupon appears. Seen offers still show in Wallet, the Account card and Confirm Ride auto-apply. Body tap opens the Coupons page; it never saves a code silently.
+- Confirm Ride: an ✕ on the auto-applied coupon keeps auto-apply off for that quote only. A new quote (route, service, Shakthi choice or fare changed) evaluates auto-apply again.

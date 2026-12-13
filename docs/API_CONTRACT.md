@@ -21,7 +21,17 @@
 | GET | `/app/zones?cityId` | none | **live** | Zone outlines `{ zones: [{ id, cityId, name, type, services, coordinates }] }` — empty unless `zones.showOutlineOnMap` |
 | GET | `/app/update-policy` | none | **Phase 1** | 60s cache |
 | POST | `/auth/otp/request` | none | **Phase 1** | rider / pilot; `debugCode` if `ALLOW_OTP_DEBUG` |
-| POST | `/auth/otp/verify` | none | **Phase 1** | returns access + refresh |
+| POST | `/auth/otp/verify` | none | **Phase 1** | returns access + refresh; customer also gets `isNewUser` (show profile setup) |
+| GET | `/rider/me` | rider | Live | `id, createdAt, name, gender, dob (YYYY-MM-DD), dobLocked, profileComplete, isStudentEligible` |
+| PATCH | `/rider/profile` | rider | Live | `{name?, gender?, dob?}`. 400 `UNDERAGE` below `minSignupAge`; 400 `DOB_LOCKED` once saved ("Date of birth can only be updated via Support.") |
+| GET | `/admin/riders` | admin | Live | search + paginate riders (phone/name) |
+| PATCH | `/admin/riders/:id/dob` | admin | Live | `{dob, reason}` DOB correction, audited |
+| PATCH | `/admin/pilots/:id/gender` | admin | Live | admin-verified pilot gender (also sets Shakti opt-in for female). `POST /admin/kyc/:id/approve` accepts `{gender}` too. Pilots can never set it |
+| PATCH | `/pilot/shakthi-preferences` | pilot | Live | `{shakthiOnlyMode?, shakthiAllowDaytimeParcels?}`; KYC-approved women pilots only (403 otherwise) |
+| GET | `/admin/safety-alerts` | admin | Live | `?status=open\|resolved` Shakthi alerts (`SHAKTHI_PILOT_MISMATCH` high, `SHAKTHI_RIDER_FLAGGED`) with pilot selfie + rider info |
+| POST | `/admin/pilots/:id/unpause` · `/shakthi-suspend` | admin | Live | clear `safetyPaused` · suspend (`{reason?}`); resolves the alert, audit-logged |
+| POST | `/admin/riders/:id/shakthi/clear-flag` · `/block` | admin | Live | clear strikes/flag · set `shakthiBlocked` |
+| GET | `/pilots/nearby` | rider | Live | now also returns `shaktiPilotsNearbyCount` (idle, fresh, KYC-approved female Shakti pilots) |
 | POST | `/auth/refresh` | refresh | **Phase 1** | rotates refresh token |
 | POST | `/uploads/presign` | rider/pilot/admin | **Phase 1** | R2 presign (503 if R2 unset) |
 
@@ -32,7 +42,8 @@
 | POST | `/rides/estimate` | rider | **live** | signed `quoteId` + TTL; one Google Compute Routes call (cached) → `distanceM`, `durationSec`, `route: { polyline \| null, source: 'google' \| 'haversine' }`. `fare` adds `reasons[]` (`night` \| `rush_hour` \| `high_demand` \| `traffic`, for rider labels), `priceMultiplier` (final ÷ normal, after the cap), `capped`, `normalFarePaise`, `nightMultiplier` / `rushMultiplier` / `surgeMultiplier` (applied values, 1 = not applied), `trafficExtraSec` |
 | POST | `/rides` | rider | **live** | book with `quoteId`. Parcels: `payAt: 'pickup' \| 'drop'` (default `pickup`; ignored for rides) |
 | GET | `/rides/:id` | rider/pilot | **live** | source of truth; includes `routePolyline` (from estimate, never recomputed), `payAt`, `paymentIssue`, `reassigned` (a pilot cancelled → searching again). Rider view adds `pilot: { name, vehicleType, vehicleNumber, rating, ratingCount, photoUrl }` (signed 1 h link to the approved KYC selfie) while a pilot is assigned — never the pilot's phone. Same `pilot` card on `GET /rides/active` |
-| POST | `/rides/:id/cancel` | rider/pilot | planned | reason + fee rules |
+| POST | `/rides/:id/cancel` | rider | **live** | `{ reasonCode, reasonText?, rematch? }`. `reasonCode`: pilot-fault `CAPTAIN_ASKED_TO_CANCEL` \| `CAPTAIN_ASKED_EXTRA_MONEY` \| `CAPTAIN_UNREACHABLE` \| `CAPTAIN_NOT_MOVING` \| `LONG_WAIT_TIME` (always free), or rider-side `WRONG_LOCATION` \| `PLAN_CHANGED` \| `BOOKED_BY_MISTAKE` \| `OTHER`. Fee (`cancellationFeePaise`, 0 = free): free while `searching`, for pilot-fault reasons, and ≤ 120 s after the pilot was assigned; otherwise the fare rule's `cancellationFeePaise` (default 0). A pilot-fault reason also blocks that pilot for this rider for 30 min (`rider_driver_blocks`, excluded from both dispatch paths) and bumps the pilot's `cancellationFlags`. `rematch: true` (pilot-fault reasons only, pilot assigned): same ride goes back to `searching` without that pilot and the ride is returned; otherwise the ride ends `cancelled_by_rider`. `RIDE_IN_PROGRESS` 409 once the trip started; retry on an already-cancelled ride is a no-op. Ride payload adds `cancelFeePaise` (fee if cancelled now for a rider-side reason). Admin cancel: `POST /admin/rides/:id/cancel` |
+| POST | `/rides/:id/boost` | rider | **live** | `{ boostPaise }` = the TOTAL extra the rider wants on top of the fare (paise, not an increment: a retry or double tap never charges twice; same value again = no-op). Only while the ride is `searching` or `no_pilot_found`; must be a multiple of `dispatch.boostStepPaise`, above any current boost, and at most `dispatch.boostMaxPaise` (`BOOST_INVALID` 400; `BOOST_DISABLED` 400 when the cap is 0; `RIDE_STATE_INVALID` 409). Adds to `fareTotalPaise` / `fare.totalPaise` and sets `boostPaise` + `fare.boostPaise`; a `no_pilot_found` ride goes back to `searching` with a fresh `searchExpiresAt`. The extra goes to the pilot in full (settlement takes commission on the fare without it). Step and cap are sent to the app in bootstrap `matchingHints.boostStepPaise` / `boostMaxPaise` |
 | POST | `/pilot/rides/:id/accept` | pilot | **live** | atomic first-wins; only a pilot the ride was offered to and who has not skipped / cancelled it (`OFFER_NOT_FOR_YOU` 409) |
 | POST | `/pilot/rides/:id/cancel` | pilot | **live** | `{ reasonCode: vehicle_problem \| pickup_too_far \| rider_not_reachable \| personal_emergency \| sender_refused_payment \| other, reasonText? }` (`other` needs text). Before the trip starts only (`RIDE_IN_PROGRESS` 409 after). Ride goes back to `searching` without this pilot, new search window, no rider fee, pilot `cancelCount`+1, rider gets `ride:pilot_cancelled`. `sender_refused_payment` (parcel, pay at pickup) ends the request instead |
 | GET | `/pilot/rides/:id/sender-contact` | pilot | **live** | Parcel only, assigned pilot only, while active → `{ name, phone }` (real number, counted in `senderContactViews`) |
@@ -60,7 +71,7 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/places/mine` | `{ saved: [{ label: 'home'\|'work', name, address, lat, lng }], recents: [{ name, address, lat, lng, lastUsedAt }] }`. Recents: distinct points (4 dp) from the last 30 rides, newest first (drop before pickup), max 6, excluding saved places. Zero Google calls |
+| GET | `/places/mine` | `{ saved: [{ label: 'home'\|'work', name, address, lat, lng }], recents: [{ name, address, lat, lng, lastUsedAt }] }`. Recents: most-recently-used **destinations** only (ride `drop`), from the last 30 rides, newest first, max 6. 0/0 coordinates are skipped; drops within 50 m of a newer one collapse to the newest, and a repeated real title keeps only its newest. Placeholder/empty names are returned as saved (the app labels them). Saved places are not excluded. Zero Google calls. `POST /rides/estimate`: a missing/placeholder `drop.name` is replaced server-side by a reverse-geocoded place name |
 | PUT | `/places/saved/:label` | `label` = `home`\|`work`; body `{ name (1–80), address (≤200), lat, lng }` → `{ saved }` (replaces that label) |
 | DELETE | `/places/saved/:label` | → `{ saved }` |
 
@@ -80,6 +91,9 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 | GET | `/admin/dispatch/metrics` | admin | **live** | online / searching counts |
 | GET | `/admin/rides/:id/dispatch-log` | admin | **live** | cells, offers, timing |
 | GET | `/pilot/wallet` | pilot | **live** | balance + dues |
+| GET | `/rider/wallet` | rider | planned | Wallet + Account screens. `{ creditsPaise, promos: [{ code, title, description }], referral: { code, rewardPaise }, rider: { name, rating } }`. Requested only when the `wallet` flag is on; any failure shows empty states (₹0.00, no promos). Money is display-only in the app |
+| POST | `/rider/referral/apply` | rider | planned | `{ code }` — an invite code from a friend. Only offered when the `referrals` flag is on. Server validates (one per rider, not your own code); invalid → 4xx and the app says "That code didn't work" |
+| — | promo codes | rider | **live** | no new endpoint: the rider saves a code in Wallet (needs the `coupons` flag), the booking screen pre-fills it and `POST /rides/estimate { couponCode }` validates it and returns `discountPaise` |
 | GET | `/pilot/earnings?range=` | pilot | **live** | today\|week\|month |
 | GET | `/pilot/ledger` | pilot | **live** | paginated ledger |
 | GET | `/pilot/reviews` | pilot | **live** | avg + list |
@@ -112,6 +126,19 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 | GET/POST/PATCH | `/admin/cities` | admin | **live** | `pricing: { nightStart, nightEnd, rushHours[{start,end,multiplier}], maxMultiplier ≤ 1.5 }` (times "HH:MM" in the city timezone). PATCH without `pricing` keeps it |
 | GET/POST/PATCH | `/admin/zones` | admin | **Phase 2** | GeoJSON polygons |
 | GET/PATCH | `/admin/services` | admin | **Phase 2** | |
+| GET | `/config/services` | public | **live** | `{ services: [{ serviceKey, displayName, isVisible, isComingSoon, comingSoonMessage, sortOrder }] }` sorted by `sortOrder`. Customer app polls on start / Home load / pull-to-refresh / resume |
+| GET | `/admin/service-visibility` | admin | **live** | All 4 service configs |
+| PATCH | `/admin/service-visibility/:serviceKey` | admin | **live** | `{ isVisible?, isComingSoon?, comingSoonMessage? }`. `isVisible:false` clears Coming Soon; Coming Soon on a hidden service → 409. Audit `service.update` |
+| POST | `/admin/service-visibility/enable-all` | admin | **live** | All services Live. Audit `service.enable_all` |
+| POST | `/notifications/token` | rider/pilot | **live** | `{ token, platform, appVersion?, notificationsEnabled }`. Upserts `device_tokens`; a token moves to the new user if another account signs in on the same phone |
+| DELETE | `/notifications/token` | rider/pilot | **live** | `{ token }`. Call on logout |
+| GET | `/notifications` | rider/pilot | **live** | `?page&limit&category=ride\|chat\|offer\|earnings\|kyc\|safety\|account` → `{ items[{id,title,body,category,type,imageUrl,isRead,data,createdAt}], unreadCount }` |
+| PATCH | `/notifications/:id/read`, `/notifications/read-all` | rider/pilot | **live** | |
+| PATCH | `/notifications/preferences` | rider/pilot | **live** | `{ promoOptIn }`: campaigns skip opted-out users |
+| POST | `/admin/notifications/audience-count` | admin | **live** | `{ audience, targetPhone?, areaFilter? }` → `{ users, devices, cappedUsers, matchedUsers, quietHours }` — exact filtered count shown before sending or scheduling (excludes users already capped) |
+| POST | `/admin/notifications/broadcast` | admin | **live** | `{ audience, targetPhone?, title≤65, body≤200, imageUrl?, deepLinkRoute, saveToInbox, areaFilter?, scheduledAt? }`. `areaFilter` = `{ cityId }` **or** `{ centerLat, centerLng, radiusKm }` (never both; not with `single_phone`). Riders are placed by last ride pickup / last fare search, pilots by live position; unplaceable users are skipped. Without `scheduledAt` → sends now, returns campaign stats + `cappedUsers`. With `scheduledAt` (ISO, ≥ 1 min ahead) → `{ id, status:'scheduled', scheduledAt, heldForQuietHours }`; a cron (odd minutes, IST) sends it when due. **Guardrails (bulk audiences):** send-now is 409 `QUIET_HOURS` between 22:00–08:00 IST; a scheduled campaign inside quiet hours is held until 08:00 IST; max 1 broadcast/nudge per user per 24 h (`notification_send_logs`). `single_phone` is exempt. Audit `notification.broadcast` / `notification.schedule` |
+| PATCH | `/admin/notifications/campaigns/:id/cancel` | admin | **live** | Cancels a `scheduled` campaign → `{ id, status:'cancelled' }`. 409 `CAMPAIGN_NOT_CANCELLABLE` if already sending/sent/cancelled; 404 unknown. Audit `notification.cancel` |
+| GET | `/admin/notifications/campaigns` | admin | **live** | paginated history |
 | GET/PUT | `/admin/fares` | admin | **Phase 2** | paise |
 | POST | `/admin/fares/preview` | admin | **Phase 2** | calculator |
 | GET/PUT | `/admin/commission` | admin | **Phase 2** | % / fixed / subscription |
@@ -208,3 +235,56 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 | 2026-11-16 | KYC submit + admin review (private documents), pilot cancel → re-dispatch, parcel pay at pickup / drop, sender contact, payment issues, rider pilot card, accept only if offered, go-online needs approved KYC |
 | 2026-11-16 | Fare: night hours + rush-hour bands per city, live surge on by default (counts different riders; applied before the coupon), optional live traffic, overall cap 1.5×, `fare.reasons` for rider labels |
 | 2026-11-15 | Maps module: `/maps/autocomplete`, `/maps/place`, `/maps/reverse`; estimate uses Compute Routes + `route`; `/admin/maps/usage` |
+
+## Student ID verification
+
+Student coupons need an admin-approved ID that has not expired (server clock). DOB no longer grants eligibility; `MIN_SIGNUP_AGE` still gates the account.
+
+- `POST /uploads/presign` with `folder: "student"` (rider token, JPEG/PNG/WebP) returns a private key under `student/<riderId>/`.
+- `POST /rider/student-verification` (rider) `{ collegeName (3-120), frontKey, backKey }`. 409 `STUDENT_ID_PENDING` while under review, 409 `STUDENT_ID_APPROVED` while valid. Allowed again after rejection or expiry.
+- `GET /rider/me` adds `studentStatus` (`none|pending|approved|rejected|expired`), `studentCollegeName`, `studentRejectionReason`, `studentVerifiedUntil`; `isStudentEligible` is approved AND unexpired.
+- `GET /admin/kyc/students?status=pending|approved|rejected|all&page&limit` returns rows with 5-minute signed `studentIdFrontUrl` / `studentIdBackUrl`, plus `pending` total. `GET /admin/kyc/students/count` feeds the tab badge.
+- `PATCH /admin/kyc/students/:riderId/review` `{ action: approve|reject, rejectionReason? }`. Approve sets valid-until to now + 365 days. Both push to the rider (`STUDENT_ID_APPROVED` / `STUDENT_ID_REJECTED`) and write an audit log.
+
+## Pilot onboarding (sign-up checklist)
+
+Progress is saved on the server after every step (`draft` → `submitted` → `approved` / `rejected`), so closing the app never loses uploads. All routes need a pilot token.
+
+- `GET /pilot/onboarding/cities` enabled cities `{ slug, name, services }`.
+- `PUT /pilot/onboarding/profile` `{ language: en|te, citySlug, vehicleType, name, dob (18+), gender, referralCode? }`. `gender` is only what the pilot declares; the admin-verified `gender` that drives Shakti is set at approval.
+- `PUT /pilot/kyc/documents/:docId` `{ key, backKey?, meta? }` saves one document (`key`s come from `POST /uploads/presign` with `folder: "kyc"`; the app compresses to 1280 px JPEG first). `meta` is validated per document (DL number + expiry, RC plate/model/year, insurance and permit expiry, Aadhaar last 4 digits, PAN last 4 characters). Unknown keys are dropped; a full Aadhaar number is refused. `DELETE` removes one.
+- `POST /pilot/kyc/submit` `{ acceptedRules: true }` requires the profile and every required document. 409 `KYC_PENDING` / `KYC_APPROVED` when locked.
+- `GET /pilot/kyc` returns `onboarding`, `profile`, `canSubmit`, `payoutSet` and `documents[]` with `{ id, label, required, sides, camera, hint, fields[], state, rejectReason, meta }`. `state` is `pending | uploaded | in_review | approved | action_needed`.
+- Documents per vehicle: selfie, DL, RC, vehicle photo, insurance, Aadhaar (PAN optional); auto and logistics also need the commercial permit. Admin config `kycDocumentsByVehicle` can change which are required, but only from these ids.
+- `GET|PUT|DELETE /pilot/payout` optional, any time. Bank: `{ method: "bank", holderName, accountNumber, confirmAccountNumber, ifsc }`; UPI: `{ method: "upi", upiId }`. The full account number is AES-256-GCM encrypted (`PAYOUT_ENC_KEY`) and never returned; responses carry `accountLast4` only.
+- Admin: `GET /admin/kyc/:pilotId` adds `declaredGender`, `dob`, `age`, `payout` (masked) and per-document `backUrl` + `fields[]`. `POST /admin/kyc/:pilotId/reject` accepts `docs: [{ docId, reason }]` for a per-document reason. Approve needs every required document on file.
+
+## Admin login
+
+`ADMIN_LOGINS` values are scrypt hashes in production (`npm run hash-password -- "<password>"`); plaintext is rejected at startup when `NODE_ENV=production`.
+
+## Admin place search (Service areas)
+
+Server-side Google lookups (server key; the browser never holds it). Admin JWT required. Results cached 1 h, 60 searches/min per admin. Biased to the first enabled city, else Telangana.
+
+- `GET /api/v1/admin/maps/places?q=<text>` → `{ items: [{ name, formattedAddress, lat, lng }] }` (top 5 in India). Places Text Search first; falls back to the Geocoding API when Places (New) is not enabled for the key. Google refusals return `502 MAPS_UPSTREAM` with Google's status in the message and are logged with the upstream message.
+- `GET /api/v1/admin/maps/geocode?q=<town>` → `{ lat, lng, formattedAddress, name }`; `404 PLACE_NOT_FOUND` when nothing town-level matches (country/state-only answers are rejected).
+- `POST /api/v1/admin/cities`: `center` is now optional. Omitted on create, the server geocodes `<name>` (400 `VALIDATION_ERROR` if not found). Omitted on edit, the current centre is kept. The response now includes `center: { lat, lng }`.
+
+### Prila Shakthi (estimate / book / cancel)
+- `POST /rides/estimate` accepts `shakthiRequested` (bike, auto). 403 `SHAKTHI_UNAVAILABLE` (city off), `SHAKTHI_INELIGIBLE` (not a woman rider), `SHAKTHI_BLOCKED`. Response adds `shakthiRequested` and, for eligible riders, `shakthiAvailability: {bike, auto}`. Bootstrap `city.shakthiEnabled`.
+- Rider cancel reason `PILOT_IDENTITY_MISMATCH` (Shakthi ride, Captain assigned, trip not started): fee 0. Pilot cancel reason `MALE_PASSENGER_ON_SHAKTHI`: no penalty.
+- `POST /pilot/online` fails with 403 `SAFETY_PAUSED` while the pilot is paused. Pilot KYC status carries `shakthi {eligible, onlyMode, allowDaytimeParcels, safetyPaused}` and `genderLocked`.
+
+## Coupons
+
+Customer (all `COUPONS_DISABLED` 403 when `couponsEnabled=false`):
+- `GET /api/v1/coupons/available?citySlug=&serviceType=&paymentMethod=&farePaise=` → `{ items[] }` (public, live, unexhausted, not used up by this rider, audience-eligible). Each item: `code, title, description, discountType, discountValue, maxDiscountPaise, minFarePaise, expiresAt, daysOfWeek (0=Sun, IST), serviceTypes, citySlugs, paymentMethods, requiresShakthi, audience, remainingUserUses, remainingTodayUses, applicable` (+ `discountPaise` when `farePaise` is sent). `remaining*Uses` is the rider's uses left (`null` = no such limit).
+- `POST /api/v1/coupons/validate` `{ code, citySlug|cityId, serviceType, farePaise, paymentMethod, shakthiRequested? }` → `{ code, title, discountPaise, originalFarePaise, finalFarePaise }`. Rejections: `COUPON_INVALID | NOT_STARTED | EXPIRED | EXHAUSTED | MIN_FARE | NOT_APPLICABLE | NOT_TODAY | SHAKTHI_ONLY | AUDIENCE | USER_LIMIT | DAILY_LIMIT` (prefixed `COUPON_`). `available` items also carry `daysOfWeek`, `requiresShakthi`, `audience`; coupons that do not apply today (IST) or to this rider are left out.
+- `POST /api/v1/rides` accepts optional `couponCode` (re-validated and reserved server-side). Ride responses include `couponCode, originalFarePaise, discountPaise, finalFarePaise`.
+
+Admin (audited): `GET/POST /admin/coupons`, `PATCH /admin/coupons/:id`, `PATCH /admin/coupons/:id/toggle`, `POST /admin/coupons/:id/reactivate`, `GET /admin/coupons/:id/redemptions`. There is no delete route: coupons (and the two defaults) are permanent.
+- List returns `{ items[], stats }`. Each item has the computed `status` (`active | scheduled | paused | expired | exhausted`), `isSystemDefault`, `presetKey`, `daysOfWeek`, `requiresShakthi`, `maxUsesPerUser` (null = unlimited), `maxUsesPerUserPerDay`, `redeemedCount`, `discountBurnPaise`. `stats = { activeCoupons, totalRedemptions, totalDiscountPaise, expiredOrInactive }` (renamed from `expiredOrExhausted`).
+- `PATCH /:id/toggle` only **pauses**. Switching on returns 400 `COUPON_REACTIVATE_REQUIRED`. `PATCH /:id` cannot set `isActive`, and a PATCH only changes the fields it names.
+- `POST /:id/reactivate` `{ confirmText, expiresAt?, maxTotalUses? }`: `confirmText` must be `CONFIRM` (trimmed, case-insensitive) else 400 `CONFIRM_REQUIRED`. Expired custom coupon needs a future `expiresAt` (`COUPON_NEW_EXPIRY_REQUIRED` / `COUPON_EXPIRY_PAST`); exhausted needs `maxTotalUses` above `usedCount`, or `null` for unlimited (`COUPON_NEW_LIMIT_REQUIRED` / `COUPON_NEW_LIMIT_INVALID`). An already-live coupon returns 409 `COUPON_ALREADY_ACTIVE`. Audited as `coupon.reactivate`.
+- Default coupons (`isSystemDefault`): `PATCH` may change limits only; `discountType`, `discountValue`, `daysOfWeek`, `requiresShakthi`, `audience` return 400 `COUPON_DEFAULT_LOCKED`.

@@ -1,59 +1,91 @@
 # Prila UI Reference
 
-Client screens are **references**, not pixel-perfect targets. Build a clean, minimal, modern, professional UI. Brand gradient only on CTAs, logo, and sparse accents — not a colourful treatment on every screen.
+Client screens are **references**, not pixel-perfect targets. Build a clean, flat, high-contrast, outdoor-legible UI in the style of Uber / Rapido / Ola. **Zero gradients** in the product UI (the logo artwork is the only gradient).
 
 Saved assets: `docs/ui-reference/customer-app-flow.jpg`, `pilot-app-flow.jpg`, `pilot-account-theme.png`.  
 Brand kit: `docs/brand/` (vector masters + usage in `docs/brand/README.md`). Moodboards are **references only** — ship Rapido-simple UI per `.cursor/rules/50-ux-rapido-ax.mdc`.
 
-**Font:** Poppins (bundled). **Languages (launch):** English, Telugu.
+**Font:** Plus Jakarta Sans (bundled in `assets/fonts`, SIL OFL — no runtime download). Telugu falls back to the system Telugu font. **Languages (launch):** English, Telugu.
 
-## Brand
+## Design system (customer app — source of truth: `lib/core/theme/prila_colors.dart` + `prila_theme.dart`)
 
-**Gradient (CTAs, logo, key accents only):**  
-Yellow `#FFC400` → Orange `#FF8A00` → Pink `#FF2D95` → Purple `#8B2CF5` → Cyan `#00C2FF`
+**85 / 10 / 5 rule:** 85% crisp neutral surfaces (white + soft cool grey) · 10% deep charcoal (text + primary buttons) · 5% brand accent.
+**Flat & crisp:** cards are separated by background contrast (`#FFFFFF` vs `#F4F6F8`) and 1px borders. Soft shadow (`PrilaColors.floatingShadow`) **only** for widgets floating over the live map. No `elevation` above 2.
+**No hardcoded colours / icons / gradients in screens** — enforced by `test/design_rules_test.dart`.
 
-| Token | Value |
-|-------|-------|
-| Primary | Purple `#8B2CF5` |
-| Secondary | Pink `#FF2D95` |
-| Pickup / success | Green `#5BD100` |
-| Drop pin | Pink `#FF2D95` |
-| Error / Log Out / Delete | Red `#E53935` |
+### Colours (light) — dark mode keeps the same roles (primary button = light fill + dark label)
 
-### Light mode
+| Token | Value | Use |
+|-------|-------|-----|
+| `brandDark` | `#0F172A` | Primary CTA, active nav, high-priority banners |
+| `brandAccent` | `#6D28D9` (one hex to change) | Selected vehicle border, input focus, route line, links, active toggles |
+| `brandAccentSoft` | `#F5F3FF` | Selected row fill, active chip, active nav pill |
+| `bgPrimary` | `#FFFFFF` | Scaffold, sheets, floating cards |
+| `bgSecondary` | `#F4F6F8` | Inputs, "Where to?" pill, fare box, secondary chips |
+| `bgElevated` | `#F8FAFC` | Grouped list backgrounds |
+| `bgScreen` | `#F6F7F9` | Scaffold of the tab screens (Home / Rides / Account) so white cards pop |
+| `dividerSoft` / `borderNav` | `#F1F5F9` / `#E5E7EB` | Inset dividers inside cards / bottom-nav top divider |
+| `borderDefault` / `borderStrong` | `#E2E8F0` / `#CBD5E1` | 1px outlines, dividers / drag handle, secondary button outline |
+| `textPrimary` | `#0F172A` | Headings, prices, titles |
+| `textSecondary` | `#475569` | Addresses, descriptions |
+| `textMuted` | `#64748B` | Hints, ETAs, inactive tabs |
+| `textDisabled` | `#94A3B8` | Disabled only |
+| `textOnDark` / `textOnDarkMuted` | `#FFFFFF` / `#CBD5E1` | On `brandDark` / accent |
+| `pickupGreen` / `pickupGreenSoft` | `#16A34A` / `#DCFCE7` | Pickup dot, confirmed, applied coupon |
+| `dropRed` / `dropRedSoft` | `#E11D48` / `#FFE4E6` | Drop square, cancel, errors |
+| `ratingAmber` | `#F59E0B` | Stars, "fastest", surge/traffic warning |
 
-| Token | Value |
-|-------|-------|
-| Background | `#F7F6FB` |
-| Surface | `#FFFFFF` |
-| Border | `#ECEAF2` |
+Dark mode: `bgPrimary #0B1220`, `bgSecondary #131C2E`, `borderDefault #1E293B`, `textPrimary #F8FAFC`, `brandDark #F8FAFC` (inverse CTA), `brandAccent #A66BFF`. No pure `#000000` anywhere.
+Brand purple/pink identity lives in the **logo** and the accent only; the old five-colour gradient is retired from product UI.
 
-### Dark mode
+### Typography — Plus Jakarta Sans, tabular figures on every style (fares, distances, OTP, ETA never jump)
 
-| Token | Value |
-|-------|-------|
-| Background | `#0B0B12` |
-| Surface | `#16161F` |
-| Raised | `#1E1E2A` |
-| Border | `#2A2A38` |
+| Role | Size / weight / tracking | Colour |
+|------|--------------------------|--------|
+| Screen title / greeting | 22–24 / w700 / -0.5 | textPrimary |
+| Section / sheet header | 18 / w700 / -0.3 | textPrimary |
+| Vehicle name / price | 16–17 / w700 / -0.2 | textPrimary |
+| Button label | 16 / w600 / -0.2 | textOnDark / textPrimary |
+| Address title / input | 15 / w600 / -0.1 | textPrimary |
+| Body / address subtitle | 13–14 / w400 | textSecondary |
+| ETA / meta / badges | 12 / w500 / +0.1 | textMuted |
+
+Accent colour on text is for tappable links only; semantic colours only for status pills.
+
+### Spacing & radius (`PrilaSpace`, `PrilaRadius`)
+4/8 grid. Screen padding 16 (20 on onboarding/login). Radii: chips & OTP boxes 8 · inputs & search 12 · buttons 14 · cards & ride rows 16 · bottom-sheet top corners 24 · pills 999.
+
+### Components
+- **Button** (`PrilaButton`): full width, min height 54, radius 14, flat. `primary` = solid `brandDark`; `secondary` = white + 1.2px `borderStrong`; `destructive` = `dropRedSoft` fill + `dropRed` label.
+- **Bottom sheet:** white, 24px top radius, 40×4 drag handle (10px top / 16px bottom), sticky footer with the CTA above a 1px divider.
+- **Vehicle rows:** `[icon 56×40] [name + trip summary] [bold fare]`; selected = `brandAccentSoft` fill + 2px `brandAccent` border, radius 16.
+- **"Where to?"**: white, 54px, radius 16, 1px border + very soft shadow (`searchShadow`), green dot, "Now" pill. Between them a rotating placeholder (`RotatingHint`, every 2.6s, vertical slide + fade 400ms): "Where to?" (dark w600) → "Search Home..." → "Search Work..." → "Railway Station..." → "Bus Stand..." (slate w500); static under reduce-motion.
+- **Bottom nav:** floating obsidian capsule (`navCapsule` `#0F172A`, 66px, fully round, margin 16/0/16/14, 1px white-8% border, soft shadow) hovering above the bottom edge; the Scaffold uses `extendBody: true` and scrollable tab bodies add `context.navBottomSpace` (100px) so nothing hides behind it. Tabs Home / Rides / Wallet / Account. Active = animated violet pill (`navPill` `#6D28D9`, radius 26, padding 16×8) with a **filled** white 20px icon + w600 11.5px label; inactive = **outlined** `#94A3B8` 21px icon + 11px w500 label. 220ms easeOutCubic. Tablets use a side rail instead.
+- **Home header:** logo + bell, then "Pickup from" (12px muted) over a tappable one-line address (map pin, bold 16px, chevron-down) from the rider's live location; tap opens search focused on pickup. 
+- **Home promo banner:** slim 72px dark banner between the service grid and Recents; title/body/cta/deep link come from the server promo; the button shows only with a valid deep link.
+- **Service cards:** 2 columns, 94px, 12px gaps. White card, 16px radius, 1px `borderNav`, shadow black 3% / blur 8. Name (15 w700), muted 12px subtitle and, under it, a tiny soft-violet badge (bike = "Fastest") top-left; 48×48 solid pastel tile bottom-right (fill + 1px border + saturated 24px icon): bike sky `#E0F2FE/#BAE6FD/#0284C7`, auto amber `#FEF3C7/#FDE68A/#D97706`, parcel pink `#FCE7F3/#FBCFE8/#DB2777`, logistics green `#DCFCE7/#BBF7D0/#16A34A` (tokens `serviceTints`; dark mode has darker equivalents). Icons: bike = motorcycle, auto = rickshaw (Flutter built-in glyphs), parcel/logistics Lucide. Zero gradients. Subtitle / badge come from `services[].subtitle` / `.badge` when the server sends them.
+- **My Rides:** title, All / Completed / Cancelled chips (active = dark fill), cards with service badge, name, "Today • 3:49 PM", status pill, route, divider, Rebook + bold fare.
+- **Route:** solid green circle → dashed 1.5px line → solid red square. Never map-pin icons for both rows.
+- **OTP / plate:** dark pill with white tabular digits (ride OTP); plate in a grey bordered pill, uppercase.
+- **Icons:** `lucide_icons_flutter` only. **Loading:** pulsing skeleton blocks (`SkeletonBox`, `ShimmerLoader`), never a centred spinner on an empty screen.
 
 Manual Dark Mode toggle in Account (persisted).
 
-**Typography:** Poppins (bundled assets — confirm with owner). Defined type scale in `core/theme`.
+**Accessibility:** min tap target 48; text scale 0.85–1.3 without overflow; contrast checked in both modes.
 
-**Shape:** cards 16–20 radius; full-width pill gradient buttons height 52–56; soft gradient "aurora" header swoosh; 4-tab bottom nav with active tab in gradient/primary.
+## Wallet & Account screens (customer app)
 
-**Accessibility:** min tap target 48; text scale up to 1.3 without overflow; contrast checked in both modes.
-
-Implement colours/spacing via `ThemeExtension` — no hardcoded colours/sizes inside features.
+- **Wallet tab:** title; obsidian *Prila Credits* card (`₹0.00` or the server balance, tabular figures, chevron opens credit history, info chip "Earned from referrals & cashback • Auto-applies on rides", no Add Money / Gift Card); *Payment methods* group (UPI Scan and Pay / Cash, accent check marks the default, tap switches it — a stored preference, the ride is still recorded as cash and the rider pays the driver directly); *Promotions & Referrals* group (Promotions + count pill → sheet of server promo codes with Apply, Add promo code → sheet, Add referral code → sheet). Promo codes work through the booking estimate (flag `coupons`); referral codes need flag `referrals`; credits/promos need flag `wallet`.
+- **Account tab:** profile header (name, phone, rating badge only when the server has a rating, 56px violet avatar), 2×2 quick cards (Help, Safety & SOS with rose border, Saved Places, Notifications — Wallet and Rides are in the bottom bar), growth cards (Invite friends → Refer & Earn sheet with copy + WhatsApp share; "You have active promos" only when the server has promos), any server `account` sections, then *App & More* (Earn with Prila, Dark Mode switch in accent, Language picker English/తెలుగు) and Log Out + `Prila vX.Y.Z`.
+- Tabs reserve 110px at the bottom for the floating nav. Tints are the solid pastel tokens (`serviceTints`: sky, amber, pink, green, violet, rose, slate). Zero gradients.
 
 ## Shared widgets (`core/widgets`)
 
 | Widget | Role |
 |--------|------|
-| `PrilaGradientButton` | Primary CTA |
+| `PrilaButton` | Primary / secondary / destructive button |
 | `PrilaCard` | Surface container |
-| `LocationPairTile` | Green/pink pins + dotted connector |
+| `LocationPairTile` | Green circle → dashed line → red square |
 | `FareChip` | Display server fare |
 | `StatTile` | Earnings / KPI tile |
 | `PilotInfoCard` | Pilot + vehicle + rating |
@@ -63,7 +95,7 @@ Implement colours/spacing via `ThemeExtension` — no hardcoded colours/sizes in
 | `SettingsTile` | Account rows |
 | `PrilaBottomNav` | 4-tab nav |
 | `PrilaAppHeader` | Logo + bell + greeting |
-| `EmptyState` / `ErrorState` / `ShimmerLoader` | Screen states |
+| `EmptyState` / `ErrorState` / `ShimmerLoader` / `SkeletonBox` | Screen states (skeleton = pulsing grey blocks) |
 
 ## Customer app screens (v1)
 
