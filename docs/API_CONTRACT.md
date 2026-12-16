@@ -15,7 +15,7 @@
 
 | Method | Path | Auth | Status | Notes |
 |--------|------|------|--------|-------|
-| GET | `/health` | none | **Phase 1** | `{ status, db, uptimeSec }` |
+| GET | `/health` | none | **Phase 1** | `{ status, db, uptimeSec, pilotSockets, riderSockets, trackedPilots }` |
 | GET | `/app/bootstrap` | optional | **Phase 1** | `?app=customer\|pilot&platform&build&lat&lng`. With lat/lng → `serviceArea: { enforced, inService, cityId, cityName, message, showOutline }` (display hint; server still enforces) else `null` |
 | — | bootstrap `maps` | `{ autocompleteMinChars, autocompleteDebounceMs }` — search-screen hints from `maps` config |
 | GET | `/app/zones?cityId` | none | **live** | Zone outlines `{ zones: [{ id, cityId, name, type, services, coordinates }] }` — empty unless `zones.showOutlineOnMap` |
@@ -88,15 +88,18 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 | PATCH | `/admin/config/:key` | admin | **Phase 1** | Zod + version bump + audit |
 | GET | `/admin/dispatch/live?cityId=` | admin | **live** | Live map snapshot for one city (polled every 5 s): `pilots[]` (name, vehicle number/type, status, `stale` when GPS older than `dispatch.locationTtlSec`, lat/lng, `lastSeenSec`), `rides[]` not yet finished (status, `searching`, service, pickup/drop name+lat/lng, pilot name, `ageSec`), `counts`, `staleAfterSec`, `truncated` (>1000 rides). No rider identity. `cityId` required (400 / 404). |
 | GET | `/admin/dispatch/heatmap?cityId=` | admin | **live** | H3 cells (surge resolution) with demand (last `surge.windowMin`), free-pilot supply of **this city only**, multiplier, boundary `[lng,lat][]` |
-| GET | `/admin/dispatch/metrics` | admin | **live** | online / searching counts |
+| GET | `/admin/dispatch/metrics` | admin | **live** | online / searching / `activeRides` counts; `avgMatchMs`, `p90MatchMs` (last 200 matches, in memory); `offerTimeoutsLast1h`, `noPilotLast1h`; `completedRides`, `noPilotRides` are the last 24 h |
 | GET | `/admin/rides/:id/dispatch-log` | admin | **live** | cells, offers, timing |
 | GET | `/pilot/wallet` | pilot | **live** | balance + dues |
-| GET | `/rider/wallet` | rider | planned | Wallet + Account screens. `{ creditsPaise, promos: [{ code, title, description }], referral: { code, rewardPaise }, rider: { name, rating } }`. Requested only when the `wallet` flag is on; any failure shows empty states (₹0.00, no promos). Money is display-only in the app |
-| POST | `/rider/referral/apply` | rider | planned | `{ code }` — an invite code from a friend. Only offered when the `referrals` flag is on. Server validates (one per rider, not your own code); invalid → 4xx and the app says "That code didn't work" |
+| GET | `/pilot/profile` | pilot | **live** | `id, createdAt, name, language, citySlug, vehicleType, vehicleNumber, kycStatus, referralCode, referredByCode, canApplyReferral` |
+| GET | `/rider/profile` | rider | **live** | same payload as `/rider/me` (incl. `referredByCode`, `canApplyReferral`) |
+| GET | `/rider/wallet` | rider | **live** | Wallet + Account screens. `{ creditsPaise, promos: [{ code, title, description }], referral: { code, rewardPaise }, rider: { name, rating }, referredByCode, canApplyReferral }`. Requested only when the `wallet` flag is on; any failure shows empty states (₹0.00, no promos). Money is display-only in the app |
+| POST | `/rider/referrals/apply` | rider | **live** | Replaces the old planned `/rider/referral/apply`. See **Referrals** below (also `/rider/referrals/generate`, `/rider/referrals/me`, and the same three under `/pilot/referrals/`) |
 | — | promo codes | rider | **live** | no new endpoint: the rider saves a code in Wallet (needs the `coupons` flag), the booking screen pre-fills it and `POST /rides/estimate { couponCode }` validates it and returns `discountPaise` |
 | GET | `/pilot/earnings?range=` | pilot | **live** | today\|week\|month |
 | GET | `/pilot/ledger` | pilot | **live** | paginated ledger |
-| GET | `/pilot/reviews` | pilot | **live** | avg + list |
+| GET | `/pilot/reviews` | pilot | **live** | `average, count, breakdown {5..1: n}, compliments {tag: n}` (last 500 rated trips) + anonymised `items` (`rating, tags, serviceType` only: no route or time) |
+| GET | `/pilot/rides/:id` | pilot | **live** | Trip detail for Ride Details: serialized ride incl. `startedAt, completedAt, actualDistanceM, actualDurationSec`, `fare` snapshot, `commissionPaise`, `pilotNetPaise` |
 | GET | `/pilot/quality` | pilot | **live** | cancel rate + config |
 | GET/POST | `/pilot/payouts` | pilot | **live** | list / request |
 | GET | `/admin/pilots` | admin | **live** | list + wallet summary |
@@ -108,7 +111,9 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 | GET | `/admin/payouts` | admin | **live** | |
 | POST | `/admin/payouts/:id/process` | admin | **live** | approve\|pay\|reject |
 | POST | `/analytics/events` | rider/pilot | **live** | Phase 6 |
-| POST | `/devices/push-token` | rider/pilot | **live** | FCM token |
+| POST | `/devices/push-token` | rider/pilot | **live** | FCM token; optional `deviceId` (stable per install, 8-128 chars; older builds may omit it). A device shared by a rider and a pilot, or two riders, raises a `SHARED_DEVICE` fraud flag; a `new_users` / `first_ride` coupon is refused with `COUPON_AUDIENCE` ("only valid on a new device") when another rider account on that device already completed a ride |
+| GET | `/admin/fraud/flags` | admin | **live** | `?status=open\|dismissed\|actioned&type=SELF_RIDE_BLOCKED\|REPEAT_PAIR_CAP\|SHARED_DEVICE&page&limit`, newest first |
+| PATCH | `/admin/fraud/flags/:id` | admin | **live** | `{ status: 'dismissed' \| 'actioned', note? }`; audited. Flags are review evidence only: nothing is auto-banned |
 | POST | `/devices/permissions` | rider/pilot | **live** | location/notification |
 | GET | `/notifications` | rider/pilot | **live** | inbox |
 | POST | `/reports` | rider/pilot | **live** | |
@@ -222,6 +227,10 @@ All require a rider **or** pilot token. Search text / coordinates are kept out o
 | `OFFER_NOT_FOR_YOU` | Accepting a ride not offered to this pilot (or skipped / cancelled by them) | **live** (409) |
 | `RIDE_IN_PROGRESS` | Pilot cancel after the trip started — support only | **live** (409) |
 | `CASH_FIRST` | Parcel paid at pickup: start needs `cashCollected: true` | **live** (400) |
+| `INVALID_REFERRAL_CODE` | Referral code does not exist (a pilot code only works for pilots, a customer code only for customers) | **live** (400) |
+| `REFERRALS_DISABLED` | Referral programme is switched off (`ReferralSettings.enabled = false`): applying / saving a referral code | **live** (400) |
+| `SELF_REFERRAL` | The user entered their own referral code | **live** (400) |
+| `ALREADY_ONBOARDED` | Referral codes are first-time only: pilot after KYC documents were submitted, customer after the first ride was requested, or a different code is already saved | **live** (400) |
 
 ## Changelog
 
@@ -251,7 +260,7 @@ Student coupons need an admin-approved ID that has not expired (server clock). D
 Progress is saved on the server after every step (`draft` → `submitted` → `approved` / `rejected`), so closing the app never loses uploads. All routes need a pilot token.
 
 - `GET /pilot/onboarding/cities` enabled cities `{ slug, name, services }`.
-- `PUT /pilot/onboarding/profile` `{ language: en|te, citySlug, vehicleType, name, dob (18+), gender, referralCode? }`. `gender` is only what the pilot declares; the admin-verified `gender` that drives Shakti is set at approval.
+- `PUT /pilot/onboarding/profile` `{ language: en|te, citySlug, vehicleType, name, dob (18+), gender, referralCode? }`. `gender` is only what the pilot declares; the admin-verified `gender` that drives Shakti is set at approval. `referralCode` is validated strictly (see **Referrals**): the code is trimmed and upper-cased; unknown → 400 `INVALID_REFERRAL_CODE`, own code → 400 `SELF_REFERRAL`, already onboarded or a different code already saved → 400 `ALREADY_ONBOARDED`. A rejected code means the profile is NOT saved. Re-sending the code already saved is a harmless no-op; omitting it never removes it. The echoed `profile.referralCode` is the saved (upper-case) code.
 - `PUT /pilot/kyc/documents/:docId` `{ key, backKey?, meta? }` saves one document (`key`s come from `POST /uploads/presign` with `folder: "kyc"`; the app compresses to 1280 px JPEG first). `meta` is validated per document (DL number + expiry, RC plate/model/year, insurance and permit expiry, Aadhaar last 4 digits, PAN last 4 characters). Unknown keys are dropped; a full Aadhaar number is refused. `DELETE` removes one.
 - `POST /pilot/kyc/submit` `{ acceptedRules: true }` requires the profile and every required document. 409 `KYC_PENDING` / `KYC_APPROVED` when locked.
 - `GET /pilot/kyc` returns `onboarding`, `profile`, `canSubmit`, `payoutSet` and `documents[]` with `{ id, label, required, sides, camera, hint, fields[], state, rejectReason, meta }`. `state` is `pending | uploaded | in_review | approved | action_needed`.
@@ -288,3 +297,32 @@ Admin (audited): `GET/POST /admin/coupons`, `PATCH /admin/coupons/:id`, `PATCH /
 - `PATCH /:id/toggle` only **pauses**. Switching on returns 400 `COUPON_REACTIVATE_REQUIRED`. `PATCH /:id` cannot set `isActive`, and a PATCH only changes the fields it names.
 - `POST /:id/reactivate` `{ confirmText, expiresAt?, maxTotalUses? }`: `confirmText` must be `CONFIRM` (trimmed, case-insensitive) else 400 `CONFIRM_REQUIRED`. Expired custom coupon needs a future `expiresAt` (`COUPON_NEW_EXPIRY_REQUIRED` / `COUPON_EXPIRY_PAST`); exhausted needs `maxTotalUses` above `usedCount`, or `null` for unlimited (`COUPON_NEW_LIMIT_REQUIRED` / `COUPON_NEW_LIMIT_INVALID`). An already-live coupon returns 409 `COUPON_ALREADY_ACTIVE`. Audited as `coupon.reactivate`.
 - Default coupons (`isSystemDefault`): `PATCH` may change limits only; `discountType`, `discountValue`, `daysOfWeek`, `requiresShakthi`, `audience` return 400 `COUPON_DEFAULT_LOCKED`.
+
+## Support contact (pre-login, admin-editable)
+- `GET /api/v1/public/support-config` (no auth, `Cache-Control: public, max-age=300`) → `{ pilotSupportPhone, pilotSupportWhatsApp, customerSupportPhone, customerSupportWhatsApp, supportHoursEn, supportHoursTe }`. Numbers are `+91XXXXXXXXXX` (or a 1800/1860 toll-free digit string); a number is `""` until set.
+- `GET /api/v1/admin/settings/support` (admin) → the full record: the six fields plus `id` (`"default"`), `updatedByAdminId` (nullable), `updatedAt`.
+- `PUT /api/v1/admin/settings/support` (admin, audited as `support.update`): partial body of any of the six fields, at least one. Phone/WhatsApp are validated as Indian mobile/helpline (spaces and dashes stripped; `9876543210`, `919876543210`, `09876543210`, `+91 98765 43210` all become `+919876543210`). Empty, malformed or empty-body requests return 400 `VALIDATION_ERROR`. Returns the saved record.
+
+## Rider support tickets + account deletion (rider token)
+All responses use the envelope `{ ok: true, data }` / `{ ok: false, error: { code, message } }`.
+
+**Ticket object** (all fields always present): `{ id, ticketCode ("TKT-" + 6 uppercase alphanumerics, unique), category (RIDE_FARE | ACCOUNT_APP | REFERRALS | SAFETY | OTHER), subject, message, rideId (string | null), status ("open" | "in_progress" | "resolved"), adminReply (string | null), createdAt, updatedAt }` (dates are ISO strings).
+
+- `GET /api/v1/rider/support/tickets` (rider) -> `{ ok: true, data: { items: [Ticket] } }`, newest first (`createdAt` DESC), the signed-in rider's tickets only, capped at the latest 100 (no paging params). Empty -> `items: []`.
+- `POST /api/v1/rider/support/tickets` (rider, 30/min) body `{ category, subject (1-120, trimmed), message (1-1000, trimmed), rideId? (24-hex ride id or null) }` -> **HTTP 201** `{ ok: true, data: Ticket }` with `status: "open"`, `adminReply: null`. Errors (400): `VALIDATION_ERROR` (bad category/lengths/rideId format), `INVALID_RIDE` (the ride does not exist or is not this rider's).
+- `DELETE /api/v1/rider/account` (rider, 5/min, no body) -> `{ ok: true, data: { deleted: true } }`. Play-Store account deletion: soft delete + anonymise (`isDeleted`, `deletedAt`, `status: "deleted"`; name, saved places, push tokens/devices, ride PIN and student ID photos cleared; the phone is released so the number can sign up again as a brand-new account; all refresh tokens revoked). Ride and ledger records stay intact. Errors: **409 `ACTIVE_RIDE_IN_PROGRESS`** while the rider has a requested/searching/assigned/arriving/arrived/in-progress ride (nothing is changed; the app should tell the rider to finish or cancel the ride first). After success the old access token returns 401 `UNAUTHORIZED` ("Account not found") and `POST /auth/refresh` with the old refresh token returns 401. The app must clear local tokens and return to login. A second delete with the old token returns 401.
+
+## Referrals
+
+Same three endpoints for both apps. Pilot app: `/pilot/referrals/*` (pilot token). Customer app: `/rider/referrals/*` (rider token). All responses use the envelope. Money is integer paise.
+
+- `POST /{pilot|rider}/referrals/generate` (body optional: no body, or an empty body with `content-type: application/json`, is accepted; idempotent: returns the existing code or creates one; 20/min). New rider and pilot accounts already get their code at signup, so clients normally never need to call this -> `{ referralCode, shareUrl, shareMessageEn, shareMessageTe }`. Code = `PRL` (pilot) / `PRC` (customer) + 5 chars from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, unique per collection. `shareUrl` = the app download link + `?ref=<CODE>`. The two messages are plain text and each contains BOTH the code and `shareUrl` (Telugu one in Telugu). Share the message as-is.
+- `GET /{pilot|rider}/referrals/me?page=1&limit=20` (limit max 50, newest first) -> `{ referralCode (never null: if the account has no code yet, `/me` creates and saves one in this same call; idempotent and race-safe), shareUrl (`<download link>?ref=<CODE>`), shareMessageEn, shareMessageTe, requiredTrips, rewardPaise, stats: { totalInvited, pendingCount, qualifiedCount, totalEarnedPaise }, page, limit, referrals: [{ name (first name only, may be null), status: PENDING|QUALIFIED|CREDITED|REJECTED, completedTripsCount, requiredTrips, createdAt }] }`. `qualifiedCount` counts QUALIFIED + CREDITED. `totalEarnedPaise` = rewards credited to THIS user as referrer. Never contains phone numbers or ids of invited users. `requiredTrips` / `rewardPaise` are the current programme values (each referral row carries its own snapshot of `requiredTrips`).
+- `POST /{pilot|rider}/referrals/apply` `{ referralCode }` (10/min) -> `{ referralCode, status: "PENDING" }`. Trims + upper-cases. Errors (all 400): `INVALID_REFERRAL_CODE`, `SELF_REFERRAL`, `ALREADY_REFERRED` (a different code is already saved), `ALREADY_ONBOARDED` (first-time window passed: pilot KYC submitted / rider's first ride requested). Re-sending the code already saved is a no-op (200). The same code can also be sent with first-time setup: pilot `PUT /pilot/onboarding/profile { referralCode }`, customer `PATCH /rider/profile { referralCode }` (same rules; a rejected code means nothing else in that request is saved).
+- **First-time rule.** Pilot: onboarded once KYC documents are submitted (`onboardingCompleted`, set at `POST /pilot/kyc/submit`; pilots whose `kycStatus != not_started` count as onboarded without the flag). Customer: onboarded once the first ride is requested (`POST /rides` success sets `onboardingCompleted`; riders with any ride count as onboarded without the flag). Apps must never offer the input outside first-time onboarding.
+- **Qualification.** Customer referral (default 1 completed ride) and pilot referral (default 10 completed rides AND KYC `approved`). Only completed/paid rides count, once per ride. Customer reward: when qualified, a private single-use FLAT coupon (`REF` + 8 chars; `discountType: "flat"`, `discountValue` = `riderRewardAmount` paise, no percentage / cap; title e.g. `Referral Reward - ₹30 Off`, built from the live settings; never discounts more than the fare, no minimum fare, valid `riderCouponValidityDays` days) is created for the referrer AND for the friend (idempotent: never duplicated); it only validates for its owner and is not in `/coupons/available`. It is usable only while `couponsEnabled` is on. Pilot reward: credited to the REFERRER pilot's wallet balance (ledger `incentive`, key `referral:<recordId>`). A pilot who finishes the trips before approval qualifies at approval.
+- Trip counts, reward amounts, coupon flat amount / validity and the on/off switch are admin-editable (`ReferralSettings`): see `CONFIG_KEYS.md` (Referral programme) and the two endpoints below. Download links stay in env.
+- `GET /api/v1/public/referral-config` (no auth, `Cache-Control: public, max-age=300`) -> `{ enabled, riderRequiredTrips, riderRewardAmount, pilotRequiredTrips, pilotRewardAmount }`. Reward amounts are RUPEES here (e.g. 30, 100). When `enabled` is false the apps hide referral UI; applying a code returns 400 `REFERRALS_DISABLED`.
+- `GET /api/v1/admin/settings/referrals` (admin) -> `{ enabled, riderRequiredTrips, riderRewardAmount, riderCouponValidityDays, pilotRequiredTrips, pilotRewardAmount, updatedAt, updatedByAdminId }`. Amounts are PAISE here.
+- `PUT /api/v1/admin/settings/referrals` (admin, audited as `referral_settings.update`): full body of the six editable fields (all required; the removed legacy `riderDiscountPercentage` is ignored if a stale client still sends it). Validation (400 `VALIDATION_ERROR`): integers only; `riderRequiredTrips` 1-50, `pilotRequiredTrips` 1-500, `riderCouponValidityDays` 1-365, `riderRewardAmount` 100-100000 paise, `pilotRewardAmount` 100-1000000 paise. Returns the full saved settings (same shape as GET).
+- **`referredByCode` (string|null) + `canApplyReferral` (bool)** are top-level `data` fields on `GET /rider/profile`, `/rider/me`, `PATCH /rider/profile`, `GET /rider/wallet`, `GET /rider/referrals/me`, `GET /pilot/profile`, `GET /pilot/referrals/me`. One backend helper (`getReferralState`) computes them and the apply endpoints use it: `canApplyReferral` is true only when `referredByCode == null` AND the user is still first-time (pilot: KYC not submitted; rider: no ride requested).

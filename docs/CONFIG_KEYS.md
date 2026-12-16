@@ -15,7 +15,7 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 | `app_update` | per app × platform: `{ minBuild, latestBuild, storeUrl }` | `0` disables rule | both apps (also public update-policy), admin | build &lt; min → required; &lt; latest → optional once/run |
 | `home_promo` | per app (`customer`/`pilot`): `enabled`, `title` (≤60), `body` (≤140), `cta` (≤24), `imageUrl` (https only), `deepLink` (`prila://…` or https), `frequency`, `audience` (`all`/`new`/`city` + `cityIds`), `startsAt`/`endsAt` (ISO, edited in IST), `campaignId` (required when frequency=once). Bootstrap hides the promo outside the window / for non-matching cities | empty / disabled | customer (and pilot if used), admin | Not during required update, active ride, onboarding |
 | `matching` | search radius m, batch size, accept timeout s, retries, max search time s, quote TTL s | e.g. radius 3000, batch 5, accept 15s, max search 120s, quote TTL 120s | legacy `$geoNear` when dispatch off; quote TTL always | Keep for rollback + quote TTL |
-| `dispatch` | enabled, h3Resolution, maxRingK, minCandidates, maxPickupDistanceM, offerTimeoutSec, batchSize, researchDelaySec, maxSearchSec, **boostStepPaise, boostMaxPaise**, locationTtlSec, sweep/persist intervals, maxAccuracyM | enabled true; res 8; ring 3; min 5; 3000m; **15s**; batch 5; research 5s; max 120s; boost step 1000 / cap 5000 paise (₹10 / ₹50, cap 0 = off); ttl 30s | backend dispatch hot path; admin | **Tune with real data**; `enabled:false` → `$geoNear` |
+| `dispatch` | enabled, h3Resolution, maxRingK, minCandidates, maxPickupDistanceM, offerTimeoutSec, batchSize, researchDelaySec, maxSearchSec, **boostStepPaise, boostMaxPaise**, locationTtlSec, sweep/persist intervals, maxAccuracyM, **rankWeightDistance / rankWeightRating / rankWeightIdle, rankIdleCapMin, rankNeutralRating, rankMinRatings** | enabled true; res 8; ring 3; min 5; 3000m; **15s**; batch 5; research 5s; max 120s; boost step 1000 / cap 5000 paise (₹10 / ₹50, cap 0 = off); **blockSelfRides true** (a pilot cannot accept a ride booked from a rider account with the same phone; logged as a fraud flag); ttl 30s; **ranking: weights 0.6 distance / 0.2 rating / 0.2 idle, idle cap 30 min, neutral rating 4.0 below 5 ratings** (lowest score offered first) | backend dispatch hot path; admin | **Tune with real data**; `enabled:false` → `$geoNear` |
 | `surge` | enabled, h3Resolution, windowMin, table[], maxMultiplier | enabled **true**; res 7; window 10m; table <1.5→1×, 1.5→1.2×, 2.5→1.4×, 4→1.5×; max 1.5 | estimate (snapshot into quote, before coupon, inside the city cap); admin heatmap | Demand = different riders asking in the window (refreshes count once). Existing databases keep their stored value: turn it on in admin → Surge |
 | `pilot_quality` | minRatingToGoOnline, maxCancelRate7d, minTripsForCancelRate, autoSuspendEnabled | 3.0 / 0.5 / 5 / false | pilot go-online gate; admin editor | Suspension is admin action in v1 |
 | `support` | support phone, WhatsApp, SOS numbers, terms URL, privacy URL | TBD with owner | both apps, admin | |
@@ -40,7 +40,7 @@ Apps keep last-good copy and fail open to safe defaults (except maintenance + re
 | `age.studentMinAge` (`STUDENT_MIN_AGE`) | 17 | customer | Student coupon / badge lower bound |
 | `age.studentMaxAge` (`STUDENT_MAX_AGE`) | 21 | customer | Student coupon / badge upper bound (use 19 for under-20 only) |
 | `collect_cancel_dues_on_next_ride` | off | customer | Ola-style cancel dues — deferred |
-| `referrals` | off | customer | |
+| `referrals` | off | customer | Customer-facing flag for the referral UI. The referral endpoints themselves are always on (programme values are env keys below) |
 | `scheduled_rides` | off | customer | |
 | `chat` | off | both | In-ride chat |
 
@@ -198,3 +198,30 @@ Seeded insert-only at server start and by `npm run seed`; a restart never overwr
 | `STUDENT10` | `student_daily` | 10% off, max ₹25 | every day, approved and unexpired Student ID, 4 uses per rider per IST day | same |
 
 If a custom coupon already owns one of these codes, the seed skips it and logs a warning.
+
+
+## Support contact (`SupportConfig` collection, singleton `_id: "default"`)
+Separate from the older `support` ConfigSingleton key. Edited in Admin, read pre-login by both apps via `GET /api/v1/public/support-config`.
+Fields: `pilotSupportPhone`, `pilotSupportWhatsApp`, `customerSupportPhone`, `customerSupportWhatsApp`, `supportHoursEn`, `supportHoursTe`, `updatedByAdminId`, `updatedAt`.
+Env (first-run seed only, never overwrites an admin edit): `SUPPORT_PHONE`, `SUPPORT_WHATSAPP`; both pilot and customer numbers start from them. Unset or malformed seeds as empty. Created on first read/write (no separate migration step; Mongo).
+
+## Referral programme (admin-editable `ReferralSettings`; Admin → Settings → Referrals)
+
+One singleton Mongo document (`_id: "default"`), the only source of truth for the rules. Auto-seeded with the defaults at server start and created lazily on first read, so a fresh database never lacks it. Money is integer PAISE here (the public config endpoint converts to rupees). Edit via `GET/PUT /api/v1/admin/settings/referrals`; the apps read `GET /api/v1/public/referral-config`. Each `ReferralRecord` snapshots the trips/reward at creation, so later edits do not move the goalposts for existing referrals; coupons are issued from the settings live at the moment of qualification.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | true | Off: applying/saving a referral code returns 400 `REFERRALS_DISABLED`; rewards for existing referrals are held (not paid) until it is on again |
+| `riderRequiredTrips` | 1 | Completed rides the referred customer needs (1-50) |
+| `riderRewardAmount` | 3000 | PAISE. Flat amount off of each referral coupon (Rs 30), never more than the fare. No percentage |
+| `riderCouponValidityDays` | 30 | Validity of each coupon (1-365) |
+| `pilotRequiredTrips` | 10 | Completed rides the referred pilot needs (also needs approved KYC) (1-500) |
+| `pilotRewardAmount` | 10000 | PAISE credited to the referrer pilot's wallet (Rs 100) |
+| `updatedAt`, `updatedByAdminId` | | Audit fields. Saves are audited as `referral_settings.update` |
+
+The old env keys `PILOT_REFERRAL_REQUIRED_TRIPS`, `CUSTOMER_REFERRAL_REQUIRED_TRIPS`, `PILOT_REFERRAL_REWARD`, `CUSTOMER_REFERRAL_REWARD` and `REFERRAL_COUPON_EXPIRY_DAYS` were REMOVED (ignored if still set). Only the share links remain in env:
+
+| Env key | Default | Meaning |
+|---|---|---|
+| `PILOT_APP_DOWNLOAD_URL` | `https://prila.example.com/pilot` | PLACEHOLDER: set the real store/landing link. `?ref=<CODE>` is appended in share messages |
+| `CUSTOMER_APP_DOWNLOAD_URL` | `https://prila.example.com/app` | PLACEHOLDER, same |
